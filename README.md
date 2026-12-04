@@ -15,12 +15,12 @@ bench get-app https://github.com/AlionaVr/welcome_aboard --branch main
 bench install-app welcome_aboard
 ```
 
-With `frappe_docker`, list the app in `apps.json` with a branch or a tag:
+With `frappe_docker`, list the app in `apps.json`:
 
 ```json
 [
   {"url": "https://github.com/frappe/erpnext", "branch": "version-15"},
-  {"url": "https://github.com/AlionaVr/welcome_aboard", "branch": "v0.0.1"}
+  {"url": "https://github.com/AlionaVr/welcome_aboard", "branch": "main"}
 ]
 ```
 
