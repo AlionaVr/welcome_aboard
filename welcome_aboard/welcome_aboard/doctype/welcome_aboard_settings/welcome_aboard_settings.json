@@ -1,0 +1,137 @@
+{
+ "actions": [],
+ "creation": "2026-12-04 19:16:10.059505",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "activepieces_section",
+  "activepieces_url",
+  "activepieces_secret",
+  "telegram_section",
+  "bot_username",
+  "approval_section",
+  "default_approver",
+  "approval_column",
+  "approval_timeout",
+  "reminder_delay",
+  "delivery_section",
+  "max_delivery_attempts"
+ ],
+ "fields": [
+  {
+   "fieldname": "activepieces_section",
+   "fieldtype": "Section Break",
+   "label": "Activepieces"
+  },
+  {
+   "description": "Sync webhook of flow WA-1, as reached from the ERPNext containers",
+   "fieldname": "activepieces_url",
+   "fieldtype": "Data",
+   "label": "Outbound Webhook URL",
+   "options": "URL"
+  },
+  {
+   "description": "Sent in the header that flow WA-1 checks",
+   "fieldname": "activepieces_secret",
+   "fieldtype": "Password",
+   "label": "Shared Secret"
+  },
+  {
+   "fieldname": "telegram_section",
+   "fieldtype": "Section Break",
+   "label": "Telegram"
+  },
+  {
+   "description": "Without @; used in the Connect Telegram link",
+   "fieldname": "bot_username",
+   "fieldtype": "Data",
+   "label": "Bot Username"
+  },
+  {
+   "fieldname": "approval_section",
+   "fieldtype": "Section Break",
+   "label": "Approval"
+  },
+  {
+   "description": "Decides when the requester's line manager cannot",
+   "fieldname": "default_approver",
+   "fieldtype": "Link",
+   "label": "Default Approver",
+   "options": "User"
+  },
+  {
+   "fieldname": "approval_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "259200",
+   "description": "A pending request expires after this time or at the end of Needed By, whichever comes first",
+   "fieldname": "approval_timeout",
+   "fieldtype": "Duration",
+   "hide_seconds": 1,
+   "in_list_view": 1,
+   "label": "Approval Timeout",
+   "reqd": 1
+  },
+  {
+   "default": "86400",
+   "description": "The approver gets a reminder after this time",
+   "fieldname": "reminder_delay",
+   "fieldtype": "Duration",
+   "hide_seconds": 1,
+   "in_list_view": 1,
+   "label": "Reminder Delay",
+   "reqd": 1
+  },
+  {
+   "fieldname": "delivery_section",
+   "fieldtype": "Section Break",
+   "label": "Delivery"
+  },
+  {
+   "default": "8",
+   "description": "Retries wait 1, 5, 15, then 60 minutes; after the last attempt the message is Failed",
+   "fieldname": "max_delivery_attempts",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Max Delivery Attempts",
+   "reqd": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-04 19:16:10.059505",
+ "modified_by": "Administrator",
+ "module": "Welcome Aboard",
+ "name": "Welcome Aboard Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Access Admin",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
