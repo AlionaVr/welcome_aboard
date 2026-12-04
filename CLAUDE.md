@@ -31,7 +31,13 @@ Everything else lives in the project repository (github.com/AlionaVr/WelcomeAboa
 
 ## Commands
 
-Assumption until T04 confirms them on the server. Run from the `frappe_docker` compose directory:
+Locally, from this repository (no Frappe needed):
+
+- Tests of `welcome_aboard/core`: `python3 -m unittest discover -s welcome_aboard/core -t .`; also on the oldest
+  supported Python: `uv run --no-project --python 3.11 python -m unittest discover -s welcome_aboard/core -t .`.
+- Lint and format with the version `.pre-commit-config.yaml` pins: `uvx ruff@0.8.1 format . && uvx ruff@0.8.1 check .`.
+
+On the server: assumption until T04 confirms them. Run from the `frappe_docker` compose directory:
 
 - Schema or fixture change: `docker compose exec backend bench --site <site> migrate`.
 - Export fixtures: `docker compose exec backend bench --site <site> export-fixtures --app welcome_aboard`.
@@ -49,6 +55,8 @@ Assumption until T04 confirms them on the server. Run from the `frappe_docker` c
 - State has explicit values (Pending Approval / Approved / Rejected / Expired / Cancelled), never a nullable flag.
 - Edge cases are half of the grade. For every step, consider what happens if it runs twice, does not run, or is run by
   the wrong person (PLAN section 4).
+- `welcome_aboard/core` never imports frappe: rules that need no database live there and are unit-tested locally;
+  controllers and the API call them.
 - Frappe specifics:
     - every `@frappe.whitelist()` method checks its caller; no `allow_guest`;
     - `ignore_permissions=True` only with a comment saying why;

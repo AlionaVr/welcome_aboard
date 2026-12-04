@@ -24,6 +24,17 @@ With `frappe_docker`, list the app in `apps.json` with a branch or a tag:
 ]
 ```
 
+### Development
+
+`welcome_aboard/core` holds the rules that need no database (callback data, Telegram messages, delivery retries,
+expiry). It never imports `frappe`, so its tests run without a bench:
+
+```bash
+python3 -m unittest discover -s welcome_aboard/core -t .
+```
+
+On a site, `bench --site <site> run-tests --app welcome_aboard` runs them together with the tests that need Frappe.
+
 ### Contributing
 
 This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:
