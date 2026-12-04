@@ -253,7 +253,7 @@ app_license = "mit"
 # ]
 
 # Automatically update python controller files with type annotations for this app.
-# export_python_type_annotations = True
+export_python_type_annotations = True
 
 # default_log_clearing_doctypes = {
 # 	"Logging DocType Name": 30  # days to retain logs
@@ -263,3 +263,27 @@ app_license = "mit"
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
+
+# Fixtures
+# --------
+# Records exported by `bench export-fixtures` and loaded on install and migrate.
+
+fixtures = [
+	{
+		"dt": "Role",
+		"filters": [
+			[
+				"name",
+				"in",
+				[
+					"Access Requester",
+					"Access Approver",
+					"Access Manager",
+					"Access Admin",
+					"WA Integration",
+					"WA System",
+				],
+			]
+		],
+	},
+]
