@@ -26,8 +26,9 @@ Everything else lives in the project repository (github.com/AlionaVr/WelcomeAboa
   built in the ERPNext UI with `developer_mode` on, then exported as files and fixtures into this app. Code only for the
   decision API, the outbox, Telegram linking and expiry.
 - A standard ERPNext feature (Workflow, permissions, Assignment Rule, Notification, Report) beats own code.
-- There is no local ERPNext (WSL has no Docker). The app runs on the server in `frappe_docker`; a server clone of this
-  repository is bind-mounted into `backend`, `queue-*` and `scheduler` (PLAN 7.2).
+- For now ERPNext runs locally in WSL: Docker Compose from the project repository's `deploy/`, with a custom
+  `frappe_docker` image built from `apps.json`, which clones this repository from GitHub (PLAN Decision log: Local,
+  F8b). A public host comes later.
 
 ## Commands
 
@@ -37,7 +38,7 @@ Locally, from this repository (no Frappe needed):
   supported Python: `uv run --no-project --python 3.11 python -m unittest discover -s welcome_aboard/core -t .`.
 - Lint and format with the version `.pre-commit-config.yaml` pins: `uvx ruff@0.8.1 format . && uvx ruff@0.8.1 check .`.
 
-On the server: assumption until T04 confirms them. Run from the `frappe_docker` compose directory:
+On the local stack: assumption until T04 confirms them. Run from the compose directory in the project repository:
 
 - Schema or fixture change: `docker compose exec backend bench --site <site> migrate`.
 - Export fixtures: `docker compose exec backend bench --site <site> export-fixtures --app welcome_aboard`.
