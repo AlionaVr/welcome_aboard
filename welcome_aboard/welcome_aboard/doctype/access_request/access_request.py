@@ -6,6 +6,8 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import format_date, getdate
 
+from welcome_aboard.approval.rounds import start_round, sync_todo
+
 
 class AccessRequest(Document):
 	# begin: auto-generated types
@@ -49,6 +51,16 @@ class AccessRequest(Document):
 
 	def before_submit(self):
 		self.validate_needed_by()
+		start_round(self)
+
+	def on_submit(self):
+		sync_todo(self)
+
+	def on_update_after_submit(self):
+		sync_todo(self)
+
+	def on_cancel(self):
+		sync_todo(self)
 
 	def validate_unique_services(self):
 		# One row per service keeps the decision unambiguous and the Telegram message short.
