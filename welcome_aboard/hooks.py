@@ -134,13 +134,13 @@ required_apps = ["erpnext"]
 # -----------
 # Permissions evaluated in scripted ways
 
-# permission_query_conditions = {
-# 	"Event": "frappe.desk.doctype.event.event.get_permission_query_conditions",
-# }
-#
-# has_permission = {
-# 	"Event": "frappe.desk.doctype.event.event.has_permission",
-# }
+permission_query_conditions = {
+	"Access Request": "welcome_aboard.approval.permissions.query_conditions",
+}
+
+has_permission = {
+	"Access Request": "welcome_aboard.approval.permissions.has_permission",
+}
 
 # DocType Class
 # ---------------
