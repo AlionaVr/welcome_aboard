@@ -286,4 +286,15 @@ fixtures = [
 			]
 		],
 	},
+	{
+		"dt": "Workflow State",
+		"filters": [
+			["name", "in", ["Draft", "Pending Approval", "Approved", "Rejected", "Expired", "Cancelled"]]
+		],
+	},
+	{
+		"dt": "Workflow Action Master",
+		"filters": [["name", "in", ["Submit", "Approve", "Reject", "Cancel", "Expire", "Resubmit"]]],
+	},
+	{"dt": "Workflow", "filters": [["name", "=", "Access Request Approval"]]},
 ]
