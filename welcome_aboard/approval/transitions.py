@@ -10,17 +10,30 @@ from frappe import _
 from frappe.model.workflow import run_workflow_transition
 from frappe.utils import get_datetime, get_link_to_form, getdate, now_datetime, strip_html
 
+from welcome_aboard.approval.approver import approver_problem
+from welcome_aboard.approval.permissions import ADMIN_ROLE
 from welcome_aboard.approval.rounds import start_round
 from welcome_aboard.approval.states import APPROVED, CANCELLED, DRAFT, EXPIRED, PENDING, REJECTED
 
-ADMIN_ROLE = "Access Admin"
-# (from, to) -> action; a plain save may not jump anywhere else.
+# (from, to) -> action, as in the Workflow; a save or cancel may not jump anywhere else.
 ACTIONS = {
 	(PENDING, APPROVED): "Approve",
 	(PENDING, REJECTED): "Reject",
 	(PENDING, EXPIRED): "Expire",
+	(PENDING, CANCELLED): "Cancel",
 	(EXPIRED, PENDING): "Resubmit",
+	(EXPIRED, CANCELLED): "Cancel",
 }
+# Values an amended copy may carry over from its original; a submitted request starts without them.
+RESET_ON_SUBMIT = (
+	"notification_round",
+	"first_submitted_at",
+	"decided_by",
+	"decided_at",
+	"decision_channel",
+	"decision_hours",
+	"decision_comment",
+)
 SAVEPOINT = "wa_transition"
 
 
@@ -48,11 +61,11 @@ def action_of(doc) -> str | None:
 	# A submit outside apply_workflow gets its state only after before_submit (v15), so the action decides.
 	if doc._action == "submit":
 		return "Submit"
-	if doc._action == "cancel":
-		return "Cancel"
 	before = doc.get_doc_before_save()
-	old, new = before.workflow_state if before else None, doc.workflow_state
-	if old == new:
+	old = before.workflow_state if before else None
+	# A REST cancel leaves the state as it was (v15 skips the workflow on cancel), so the target is implied.
+	new = CANCELLED if doc._action == "cancel" else doc.workflow_state
+	if old == new and doc._action != "cancel":
 		return None
 	if (old, new) not in ACTIONS:
 		frappe.throw(_("A request cannot move from {0} to {1}.").format(old, new), TransitionNotAllowed)
@@ -69,14 +82,17 @@ def validate_transition(doc, action: str, user: str) -> None:
 		check_still_valid(doc)
 		warn_duplicates(doc)
 	elif action in ("Approve", "Reject"):
-		if user != doc.approver:
+		# The stored approver: one save cannot both name an approver and decide.
+		if user != doc.get_doc_before_save().approver:
 			refuse(_("Only the current approver can approve or reject this request."))
-		if user in (doc.owner, frappe.db.get_value("Employee", doc.employee, "user_id")):
-			refuse(_("You cannot approve or reject your own request."))
+		if problem := approver_problem(user, doc):
+			refuse(_("You cannot decide this request: {0}.").format(problem))
 		check_still_valid(doc)
 	elif action == "Cancel":
 		if user != doc.owner and not is_admin(user):
 			refuse(_("Only the requester or an Access Admin can cancel this request."))
+		# v15 runs no validation on cancel, so this keeps a cancel from rewriting the request.
+		doc.validate_update_after_submit()
 	elif action == "Expire":
 		if not doc.expires_at or get_datetime(doc.expires_at) > now_datetime():
 			refuse(_("The request has not expired yet."))
@@ -84,6 +100,9 @@ def validate_transition(doc, action: str, user: str) -> None:
 
 def apply_state_change(doc, action: str | None, user: str) -> None:
 	"""Every field write a transition causes. Runs after Frappe resets the fields the user cannot write."""
+	if action == "Submit":
+		fresh = frappe.new_doc(doc.doctype, as_dict=True)
+		doc.update({field: fresh.get(field) for field in RESET_ON_SUBMIT})
 	if action in ("Submit", "Resubmit"):
 		start_round(doc)
 	elif action in ("Approve", "Reject"):
@@ -95,7 +114,8 @@ def apply_state_change(doc, action: str | None, user: str) -> None:
 	elif action == "Cancel":
 		# A REST cancel skips the workflow (v15 runs no validation on cancel), so the state is set here.
 		doc.workflow_state = CANCELLED
-	guard_decision_comment(doc, user)
+	if action != "Submit":  # Submit has just cleared the comment
+		guard_decision_comment(doc, user)
 
 
 def guard_decision_comment(doc, user: str) -> None:
@@ -142,10 +162,16 @@ def warn_duplicates(doc) -> None:
 		order_by="parent",
 	)
 	if rows:
-		links = ", ".join(f"{get_link_to_form('Access Request', row.parent)} ({row.service})" for row in rows)
+		# A request the user cannot open is not linked.
+		visible = set(frappe.get_list("Access Request", filters={"name": ("in", pending)}, pluck="name"))
+		hidden = _("another person's request")
+		found = ", ".join(
+			f"{row.service} ({get_link_to_form('Access Request', row.parent) if row.parent in visible else hidden})"
+			for row in rows
+		)
 		frappe.msgprint(
 			_("{0} already has pending requests for the same services: {1}").format(
-				doc.employee_name or doc.employee, links
+				doc.employee_name or doc.employee, found
 			),
 			title=_("Possible duplicate"),
 			indicator="orange",
@@ -173,16 +199,17 @@ def transition(name: str, action: str, user: str, channel: str, check=None) -> d
 		shown = " ".join(m.get("message", "") for m in frappe.local.message_log if isinstance(m, dict))
 		frappe.local.message_log = []
 		message = strip_html(str(e) or shown) or _("Not allowed")
-		# Logged after the rollback, so the refusal stays in the history.
-		frappe.get_doc(
-			{
-				"doctype": "Comment",
-				"comment_type": "Info",
-				"reference_doctype": "Access Request",
-				"reference_name": name,
-				"content": _("{0} by {1} via {2} refused: {3}").format(action, user, channel, message),
-			}
-		).insert(ignore_permissions=True)  # a system note; the refused user may not be allowed to comment
+		# Logged after the rollback, so the refusal stays in the history; a missing request has none.
+		if frappe.db.exists("Access Request", name):
+			frappe.get_doc(
+				{
+					"doctype": "Comment",
+					"comment_type": "Info",
+					"reference_doctype": "Access Request",
+					"reference_name": name,
+					"content": _("{0} by {1} via {2} refused: {3}").format(action, user, channel, message),
+				}
+			).insert(ignore_permissions=True)  # a system note; the refused user may not be allowed to comment
 		return {"status": "not_allowed", "message": message}
 	finally:
 		frappe.flags.wa_channel = None

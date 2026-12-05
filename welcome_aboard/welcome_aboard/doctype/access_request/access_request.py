@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 
 from welcome_aboard.approval import transitions
+from welcome_aboard.approval.permissions import check_amend
 from welcome_aboard.approval.rounds import sync_todo
 
 
@@ -45,6 +46,9 @@ class AccessRequest(Document):
 		submitted_at: DF.Datetime | None
 		workflow_state: DF.Link | None
 	# end: auto-generated types
+
+	def before_insert(self):
+		check_amend(self)
 
 	def validate(self):
 		self.validate_unique_services()

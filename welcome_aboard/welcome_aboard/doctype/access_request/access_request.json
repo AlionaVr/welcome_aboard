@@ -47,6 +47,7 @@
    "description": "The employee who needs the access",
    "fieldname": "employee",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "in_standard_filter": 1,
    "label": "Employee",
    "options": "Employee",
@@ -269,7 +270,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-06 01:25:41.693620",
+ "modified": "2026-12-06 02:09:00.719026",
  "modified_by": "Administrator",
  "module": "Welcome Aboard",
  "name": "Access Request",
@@ -357,8 +358,7 @@
   {
    "permlevel": 1,
    "read": 1,
-   "role": "Access Admin",
-   "write": 1
+   "role": "Access Admin"
   },
   {
    "permlevel": 2,
