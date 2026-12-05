@@ -1,0 +1,71 @@
+# Copyright (c) 2026, AlionaVr and contributors
+# For license information, please see license.txt
+
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import format_date, getdate
+
+
+class AccessRequest(Document):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		from welcome_aboard.welcome_aboard.doctype.access_request_item.access_request_item import (
+			AccessRequestItem,
+		)
+
+		amended_from: DF.Link | None
+		approver: DF.Link | None
+		approver_name: DF.Data | None
+		decided_at: DF.Datetime | None
+		decided_by: DF.Link | None
+		decision_channel: DF.Literal["", "Telegram", "ERPNext", "System"]
+		decision_comment: DF.SmallText | None
+		decision_hours: DF.Float
+		department: DF.Link | None
+		designation: DF.Link | None
+		employee: DF.Link
+		employee_name: DF.Data | None
+		expires_at: DF.Datetime | None
+		first_submitted_at: DF.Datetime | None
+		justification: DF.SmallText | None
+		needed_by: DF.Date
+		notification_round: DF.Int
+		project: DF.Link | None
+		request_type: DF.Literal["New hire", "Project transfer", "Additional access"]
+		services: DF.Table[AccessRequestItem]
+		submitted_at: DF.Datetime | None
+		workflow_state: DF.Link | None
+	# end: auto-generated types
+
+	def validate(self):
+		self.validate_unique_services()
+
+	def before_submit(self):
+		self.validate_needed_by()
+
+	def validate_unique_services(self):
+		# One row per service keeps the decision unambiguous and the Telegram message short.
+		seen = set()
+		for row in self.services:
+			if row.service in seen:
+				frappe.throw(
+					_("Row {0}: {1} is already in the request. Add each service once.").format(
+						row.idx, frappe.bold(row.service)
+					)
+				)
+			seen.add(row.service)
+
+	def validate_needed_by(self):
+		if getdate(self.needed_by) < getdate():
+			frappe.throw(
+				_("Needed By {0} is in the past. Pick today or a later date.").format(
+					format_date(self.needed_by)
+				)
+			)
