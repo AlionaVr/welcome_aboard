@@ -8,9 +8,8 @@ from frappe.desk.form import assign_to
 from frappe.utils import cint, flt, format_datetime, get_fullname, getdate, now_datetime
 
 from welcome_aboard.approval.approver import resolve_approver
+from welcome_aboard.approval.states import PENDING
 from welcome_aboard.core import expiry
-
-PENDING = "Pending Approval"
 
 
 def start_round(doc, approver: str | None = None) -> None:

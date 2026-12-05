@@ -1,0 +1,198 @@
+"""One owner per rule (PLAN 2.10): who may change a request's state, and what each change writes.
+
+Frappe v15 has no transition hook, checks only role and condition on a plain save, and skips the workflow on
+cancel, so the controller calls `process` from before_submit, before_update_after_submit and before_cancel:
+desk buttons, REST saves, the Telegram decision and the scheduler all pass through it.
+"""
+
+import frappe
+from frappe import _
+from frappe.model.workflow import run_workflow_transition
+from frappe.utils import get_datetime, get_link_to_form, getdate, now_datetime, strip_html
+
+from welcome_aboard.approval.rounds import start_round
+from welcome_aboard.approval.states import APPROVED, CANCELLED, DRAFT, EXPIRED, PENDING, REJECTED
+
+ADMIN_ROLE = "Access Admin"
+# (from, to) -> action; a plain save may not jump anywhere else.
+ACTIONS = {
+	(PENDING, APPROVED): "Approve",
+	(PENDING, REJECTED): "Reject",
+	(PENDING, EXPIRED): "Expire",
+	(EXPIRED, PENDING): "Resubmit",
+}
+SAVEPOINT = "wa_transition"
+
+
+class TransitionNotAllowed(frappe.ValidationError):
+	pass
+
+
+def validate_draft_state(doc) -> None:
+	"""From `validate`: a draft only becomes Pending through Submit, never through a saved state value."""
+	if doc.docstatus == 0 and doc.workflow_state not in (None, "", DRAFT):
+		frappe.throw(_("Submit the request instead of setting its state."), TransitionNotAllowed)
+
+
+def process(doc) -> None:
+	"""From before_submit, before_update_after_submit and before_cancel: check the change, then write it."""
+	user = frappe.session.user
+	action = action_of(doc)
+	if action:
+		validate_transition(doc, action, user)
+	apply_state_change(doc, action, user)
+
+
+def action_of(doc) -> str | None:
+	"""The transition this save makes, or None if the state stays."""
+	# A submit outside apply_workflow gets its state only after before_submit (v15), so the action decides.
+	if doc._action == "submit":
+		return "Submit"
+	if doc._action == "cancel":
+		return "Cancel"
+	before = doc.get_doc_before_save()
+	old, new = before.workflow_state if before else None, doc.workflow_state
+	if old == new:
+		return None
+	if (old, new) not in ACTIONS:
+		frappe.throw(_("A request cannot move from {0} to {1}.").format(old, new), TransitionNotAllowed)
+	return ACTIONS[old, new]
+
+
+def validate_transition(doc, action: str, user: str) -> None:
+	"""Refuse `action` by `user` unless the rules of PLAN 2.3 and 2.6 allow it. Writes nothing."""
+	if action in ("Submit", "Resubmit"):
+		if user != doc.owner and (action == "Submit" or not is_admin(user)):
+			refuse(_("Only the requester can submit this request."))
+		if getdate(doc.needed_by) < getdate():
+			refuse(_("Needed By is in the past. Cancel the request and amend it with a new date."))
+		check_still_valid(doc)
+		warn_duplicates(doc)
+	elif action in ("Approve", "Reject"):
+		if user != doc.approver:
+			refuse(_("Only the current approver can approve or reject this request."))
+		if user in (doc.owner, frappe.db.get_value("Employee", doc.employee, "user_id")):
+			refuse(_("You cannot approve or reject your own request."))
+		check_still_valid(doc)
+	elif action == "Cancel":
+		if user != doc.owner and not is_admin(user):
+			refuse(_("Only the requester or an Access Admin can cancel this request."))
+	elif action == "Expire":
+		if not doc.expires_at or get_datetime(doc.expires_at) > now_datetime():
+			refuse(_("The request has not expired yet."))
+
+
+def apply_state_change(doc, action: str | None, user: str) -> None:
+	"""Every field write a transition causes. Runs after Frappe resets the fields the user cannot write."""
+	if action in ("Submit", "Resubmit"):
+		start_round(doc)
+	elif action in ("Approve", "Reject"):
+		doc.decided_by = user
+		doc.decided_at = now_datetime()
+		doc.decision_channel = frappe.flags.get("wa_channel") or "ERPNext"
+		elapsed = doc.decided_at - get_datetime(doc.first_submitted_at)
+		doc.decision_hours = round(elapsed.total_seconds() / 3600, 2)
+	elif action == "Cancel":
+		# A REST cancel skips the workflow (v15 runs no validation on cancel), so the state is set here.
+		doc.workflow_state = CANCELLED
+	guard_decision_comment(doc, user)
+
+
+def guard_decision_comment(doc, user: str) -> None:
+	before = doc.get_doc_before_save()
+	if (doc.decision_comment or None) == ((before.decision_comment if before else None) or None):
+		return
+	if doc.workflow_state != REJECTED or (user != doc.decided_by and not is_admin(user)):
+		refuse(_("Only the person who rejected the request, or an Access Admin, can add a reject reason."))
+
+
+def check_still_valid(doc) -> None:
+	"""E26: the employee must still be active and every service enabled."""
+	if frappe.db.get_value("Employee", doc.employee, "status") != "Active":
+		refuse(_("{0} is no longer an active employee.").format(doc.employee_name or doc.employee))
+	disabled = [
+		row.service for row in doc.services if frappe.db.get_value("Access Service", row.service, "disabled")
+	]
+	if disabled:
+		refuse(_("These services are disabled: {0}.").format(", ".join(disabled)))
+
+
+def warn_duplicates(doc) -> None:
+	"""E27: a warning, not a block: another pending request already asks for one of these services."""
+	pending = frappe.get_all(
+		"Access Request",
+		filters={
+			"employee": doc.employee,
+			"docstatus": 1,
+			"workflow_state": PENDING,
+			"name": ("!=", doc.name),
+		},
+		pluck="name",
+	)
+	if not pending:
+		return
+	rows = frappe.get_all(
+		"Access Request Item",
+		filters={
+			"parenttype": "Access Request",
+			"parent": ("in", pending),
+			"service": ("in", [row.service for row in doc.services]),
+		},
+		fields=["parent", "service"],
+		order_by="parent",
+	)
+	if rows:
+		links = ", ".join(f"{get_link_to_form('Access Request', row.parent)} ({row.service})" for row in rows)
+		frappe.msgprint(
+			_("{0} already has pending requests for the same services: {1}").format(
+				doc.employee_name or doc.employee, links
+			),
+			title=_("Possible duplicate"),
+			indicator="orange",
+		)
+
+
+def transition(name: str, action: str, user: str, channel: str, check=None) -> dict:
+	"""Apply `action` to request `name` as `user` under a row lock; a refusal changes nothing.
+
+	For the decide API and the expiry job. `check(doc)` may raise TransitionNotAllowed after the fresh read.
+	Returns {"status": "ok", "state": ...} or {"status": "not_allowed", "message": ...}, never an HTTP 500.
+	"""
+	session_user = frappe.session.user
+	frappe.db.savepoint(SAVEPOINT)
+	try:
+		frappe.set_user(user)
+		frappe.flags.wa_channel = channel
+		doc = frappe.get_doc("Access Request", name, for_update=True)
+		if check:
+			check(doc)
+		doc = run_workflow_transition(doc, action)
+	except (frappe.ValidationError, frappe.PermissionError) as e:
+		frappe.db.rollback(save_point=SAVEPOINT)
+		# A PermissionError carries its text only in the message log.
+		shown = " ".join(m.get("message", "") for m in frappe.local.message_log if isinstance(m, dict))
+		frappe.local.message_log = []
+		message = strip_html(str(e) or shown) or _("Not allowed")
+		# Logged after the rollback, so the refusal stays in the history.
+		frappe.get_doc(
+			{
+				"doctype": "Comment",
+				"comment_type": "Info",
+				"reference_doctype": "Access Request",
+				"reference_name": name,
+				"content": _("{0} by {1} via {2} refused: {3}").format(action, user, channel, message),
+			}
+		).insert(ignore_permissions=True)  # a system note; the refused user may not be allowed to comment
+		return {"status": "not_allowed", "message": message}
+	finally:
+		frappe.flags.wa_channel = None
+		frappe.set_user(session_user)
+	return {"status": "ok", "state": doc.workflow_state}
+
+
+def refuse(message: str) -> None:
+	frappe.throw(message, TransitionNotAllowed, title=_("Not allowed"))
+
+
+def is_admin(user: str) -> bool:
+	return ADMIN_ROLE in frappe.get_roles(user)

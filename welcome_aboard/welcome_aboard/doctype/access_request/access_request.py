@@ -4,9 +4,9 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import format_date, getdate
 
-from welcome_aboard.approval.rounds import start_round, sync_todo
+from welcome_aboard.approval import transitions
+from welcome_aboard.approval.rounds import sync_todo
 
 
 class AccessRequest(Document):
@@ -48,10 +48,16 @@ class AccessRequest(Document):
 
 	def validate(self):
 		self.validate_unique_services()
+		transitions.validate_draft_state(self)
 
 	def before_submit(self):
-		self.validate_needed_by()
-		start_round(self)
+		transitions.process(self)
+
+	def before_update_after_submit(self):
+		transitions.process(self)
+
+	def before_cancel(self):
+		transitions.process(self)
 
 	def on_submit(self):
 		sync_todo(self)
@@ -73,11 +79,3 @@ class AccessRequest(Document):
 					)
 				)
 			seen.add(row.service)
-
-	def validate_needed_by(self):
-		if getdate(self.needed_by) < getdate():
-			frappe.throw(
-				_("Needed By {0} is in the past. Pick today or a later date.").format(
-					format_date(self.needed_by)
-				)
-			)
