@@ -88,6 +88,8 @@ def relink(user: str) -> None:
 	for row in failed_sends:
 		if row.access_request in pending:
 			_write(row.name, rules.fresh(now))
+			# The sync below sees no change in this row, so it would wait for the scheduler pass.
+			enqueue_delivery(row.name)
 	with_rows = frappe.get_all(
 		DOCTYPE, filters={"approver": user, "status": ("!=", rules.DROPPED)}, pluck="access_request"
 	)
