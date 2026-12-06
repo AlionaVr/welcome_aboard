@@ -9,7 +9,7 @@ from frappe import _
 
 from welcome_aboard.approval import transitions
 from welcome_aboard.approval.rounds import is_pending
-from welcome_aboard.core import callback_data, message
+from welcome_aboard.core import callback_data, inbound, message
 from welcome_aboard.telegram import linking, outbox, render
 
 INTEGRATION_ROLE = "WA Integration"
@@ -20,11 +20,11 @@ DONE_TOASTS = {"Approve": "Approved ✅", "Reject": "Rejected ❌"}
 def decide_access_request(
 	request, round, action, telegram_user_id, chat_id, message_id, callback_query_id=None
 ) -> dict:
-	"""A press on a decision button. Callback data (`request`, `round`, `action`) is not trusted: the presser is
-	known only from `telegram_user_id` through Telegram Link.
+	"""A press on a decision button (PLAN 2.10 inbound pipeline, 3.5).
 
-	Walking skeleton (T38): the request comes from the callback data and only its current approver, pressing in
-	their linked chat, may decide. T19 locates the request by the pressed message instead (PLAN 2.10).
+	Callback data (`request`, `round`, `action`) is not trusted: the pressed message's outbox row names the
+	request, and the presser is known only from `telegram_user_id` through Telegram Link. `chat_id` and
+	`message_id` come from Telegram itself.
 	"""
 	frappe.only_for(INTEGRATION_ROLE)
 	presser = frappe.db.get_value(
@@ -35,23 +35,29 @@ def decide_access_request(
 	workflow_action = callback_data.ACTIONS.get(action)
 	if not workflow_action or not str(round).isdecimal():
 		return _not_allowed()
+	chat_id, message_id = str(chat_id), str(message_id)
+	found = outbox.pressed_row(chat_id, message_id)
+	row = inbound.PressedRow(found.access_request, found.approver) if found else None
+	press = inbound.Press(presser.user, presser.chat_id, chat_id, str(request))
+	name = inbound.target(press, row)
 
 	def check(doc):
 		# Authorization first, so a stranger learns nothing about the request's state (PLAN 3.5).
-		if doc.approver != presser.user or str(chat_id) != presser.chat_id:
-			raise transitions.TransitionNotAllowed(
-				_("Only the current approver can decide, from their linked chat.")
-			)
+		problem = inbound.problem(press, row, doc.approver)
+		if problem:
+			raise transitions.TransitionNotAllowed(problem)
 		if not is_pending(doc) or doc.notification_round != int(round):
 			raise transitions.Outdated(_("The request no longer waits for this decision."))
 
-	result = transitions.transition(request, workflow_action, presser.user, "Telegram", check)
+	result = transitions.transition(name, workflow_action, presser.user, "Telegram", check)
 	if result["status"] == "not_allowed":
 		return _not_allowed()
-
+	if row is None:
+		# Authorized as the current approver in their linked chat; the request is still locked.
+		outbox.record_orphan(name, int(round), presser.user, chat_id, message_id)
 	if result["status"] == "ok":
 		return _answer("done", DONE_TOASTS[workflow_action])
-	doc = frappe.get_doc("Access Request", request)
+	doc = frappe.get_doc("Access Request", name)
 	# The pressed message may still show buttons, for example after a failed edit (E3).
 	outbox.request_sync(doc.name)
 	# The presser's own decision needs no alert (PLAN 3.4).

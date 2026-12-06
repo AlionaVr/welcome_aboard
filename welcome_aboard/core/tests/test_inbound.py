@@ -1,0 +1,54 @@
+from unittest import TestCase
+
+from welcome_aboard.core.inbound import Press, PressedRow, problem, target
+
+APPROVER, OLD_APPROVER, STRANGER = "manager-a", "manager-b", "employee-a"
+CHATS = {APPROVER: "100", OLD_APPROVER: "200", STRANGER: "300"}
+
+
+def press(user, chat=None, named="ACR-1"):
+	return Press(user, CHATS[user], chat or CHATS[user], named)
+
+
+class TestTarget(TestCase):
+	def test_the_pressed_message_names_the_request(self):
+		self.assertEqual(target(press(APPROVER, named="ACR-2"), PressedRow("ACR-1", APPROVER)), "ACR-1")
+
+	def test_an_orphan_uses_the_callback_data(self):
+		self.assertEqual(target(press(APPROVER, named="ACR-2"), None), "ACR-2")
+
+
+class TestProblem(TestCase):
+	def test_current_approver_on_their_message(self):
+		self.assertIsNone(problem(press(APPROVER), PressedRow("ACR-1", APPROVER), APPROVER))
+
+	def test_earlier_recipient_may_press_to_learn_the_state(self):
+		# Reassigned away: the old message was sent to them, so the press goes on to the outdated check (E4).
+		self.assertIsNone(problem(press(OLD_APPROVER), PressedRow("ACR-1", OLD_APPROVER), APPROVER))
+
+	def test_current_approver_on_a_message_sent_to_someone_else(self):
+		self.assertIsNone(problem(press(APPROVER), PressedRow("ACR-1", OLD_APPROVER), APPROVER))
+
+	def test_stranger_is_refused(self):
+		self.assertIsNotNone(problem(press(STRANGER), PressedRow("ACR-1", APPROVER), APPROVER))
+
+	def test_recipient_pressing_outside_their_linked_chat_is_refused(self):
+		self.assertIsNotNone(
+			problem(press(APPROVER, chat=CHATS[STRANGER]), PressedRow("ACR-1", APPROVER), APPROVER)
+		)
+
+	def test_data_naming_another_request_is_refused(self):
+		# E21: even the approver cannot steer a press to another request.
+		self.assertIsNotNone(problem(press(APPROVER, named="ACR-2"), PressedRow("ACR-1", APPROVER), APPROVER))
+
+	def test_stranger_with_forged_data_gets_the_same_refusal(self):
+		row = PressedRow("ACR-1", APPROVER)
+		self.assertEqual(
+			problem(press(STRANGER, named="ACR-2"), row, APPROVER), problem(press(STRANGER), row, APPROVER)
+		)
+
+	def test_orphan_only_for_the_current_approver_in_their_chat(self):
+		self.assertIsNone(problem(press(APPROVER), None, APPROVER))
+		self.assertIsNotNone(problem(press(OLD_APPROVER), None, APPROVER))
+		self.assertIsNotNone(problem(press(STRANGER), None, APPROVER))
+		self.assertIsNotNone(problem(press(APPROVER, chat=CHATS[STRANGER]), None, APPROVER))

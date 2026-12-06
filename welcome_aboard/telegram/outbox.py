@@ -95,6 +95,39 @@ def relink(user: str) -> None:
 		request_sync(name)
 
 
+def pressed_row(chat_id: str, message_id: str) -> dict | None:
+	"""The row of a pressed message. Telegram numbers messages per chat, so chat and message id name it."""
+	if not (chat_id and message_id):
+		return None
+	return frappe.db.get_value(
+		DOCTYPE, {"chat_id": chat_id, "message_id": message_id}, ["access_request", "approver"], as_dict=True
+	)
+
+
+def record_orphan(name: str, round_no: int, user: str, chat_id: str, message_id: str) -> None:
+	"""Adopt a pressed message that no row knows (E15: a send that timed out after Telegram had sent it), so
+	`sync_messages` keeps it up to date. The caller holds the request's lock and has authorized `user`."""
+	if pressed_row(chat_id, message_id):
+		return  # a press of the same message got the lock first and recorded it
+	if not 1 <= round_no <= cint(frappe.db.get_value("Access Request", name, "notification_round")):
+		return
+	ended = frappe.db.get_value(
+		DOCTYPE, {"access_request": name, "round": round_no, "round_status": ("is", "set")}, "round_status"
+	)
+	frappe.get_doc(
+		{
+			"doctype": DOCTYPE,
+			"access_request": name,
+			"round": round_no,
+			"approver": user,
+			"chat_id": chat_id,
+			"message_id": message_id,
+			"status": rules.SENT,
+			"round_status": ended,
+		}
+	).insert(ignore_permissions=True)  # a system row: nobody creates outbox rows in the desk
+
+
 def status_text(doc) -> str | None:
 	"""The virtual `telegram_status` field of a request (PLAN 2.2); None for a draft."""
 	if doc.docstatus == 0:
