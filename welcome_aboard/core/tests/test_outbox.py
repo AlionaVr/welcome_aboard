@@ -16,6 +16,7 @@ from welcome_aboard.core.outbox import (
 	claim,
 	delivery_problem,
 	plan_sync,
+	status_text,
 )
 
 NOW = datetime(2026, 12, 7, 10, 0)
@@ -217,3 +218,40 @@ class TestRenderedHash(TestCase):
 			outbox.rendered_hash("a", markup), outbox.rendered_hash("a", {"inline_keyboard": []})
 		)
 		self.assertNotEqual(outbox.rendered_hash("a", markup), outbox.rendered_hash("b", markup))
+
+
+class TestStatusText(TestCase):
+	def test_pending(self):
+		cases = [
+			(None, False, "Not sent yet"),
+			(row(chat_id="", status=WAITING), False, "Waiting: the approver has not connected Telegram"),
+			(row(status=QUEUED), False, "Sending to the approver"),
+			(row(status=QUEUED), True, "Sending to the approver, retrying after an error"),
+			(row(status=SENDING), False, "Sending to the approver"),
+			(row(message_id="5", status=SENT), False, "Sent to the approver in Telegram"),
+			(row(message_id="5", status=QUEUED), True, "Sent to the approver in Telegram"),
+			(
+				row(status=FAILED),
+				False,
+				"Not delivered to the approver's Telegram. An Access Admin has been notified",
+			),
+		]
+		for r, retrying, text in cases:
+			with self.subTest(text):
+				self.assertEqual(status_text(True, r, retrying), text)
+
+	def test_decided(self):
+		cases = [
+			(None, ""),
+			(row(status=FAILED), ""),
+			(row(status=SENDING), "Updating the Telegram message"),
+			(row(message_id="5", status=QUEUED), "Updating the Telegram message"),
+			(row(message_id="5", status=SENT), "The Telegram message shows the result"),
+			(
+				row(message_id="5", status=FAILED),
+				"The Telegram message could not be updated. An Access Admin has been notified",
+			),
+		]
+		for r, text in cases:
+			with self.subTest(text):
+				self.assertEqual(status_text(False, r), text)

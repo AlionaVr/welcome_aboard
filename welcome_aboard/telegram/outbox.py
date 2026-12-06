@@ -95,6 +95,26 @@ def relink(user: str) -> None:
 		request_sync(name)
 
 
+def status_text(doc) -> str | None:
+	"""The virtual `telegram_status` field of a request (PLAN 2.2); None for a draft."""
+	if doc.docstatus == 0:
+		return None
+	found = frappe.get_all(
+		DOCTYPE,
+		filters={
+			"access_request": doc.name,
+			"round": cint(doc.notification_round),
+			"approver": doc.approver,
+			"status": ("!=", rules.DROPPED),
+		},
+		fields=[*ROW_FIELDS, "attempts"],
+		order_by="creation desc",
+		limit=1,
+	)
+	row = found[0] if found else None
+	return rules.status_text(is_pending(doc), row and _row_of(row), bool(row and cint(row.attempts)))
+
+
 def enqueue_delivery(row: str) -> None:
 	frappe.enqueue(
 		"welcome_aboard.telegram.outbox.deliver", queue="short", enqueue_after_commit=True, row=row

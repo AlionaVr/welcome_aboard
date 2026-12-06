@@ -8,6 +8,7 @@ from frappe.model.document import Document
 from welcome_aboard.approval import transitions
 from welcome_aboard.approval.permissions import check_amend
 from welcome_aboard.approval.rounds import sync_todo
+from welcome_aboard.telegram import outbox
 
 
 class AccessRequest(Document):
@@ -46,6 +47,11 @@ class AccessRequest(Document):
 		submitted_at: DF.Datetime | None
 		workflow_state: DF.Link | None
 	# end: auto-generated types
+
+	@property
+	def telegram_status(self):
+		# Virtual field: computed from the outbox when the form loads, never stored.
+		return outbox.status_text(self)
 
 	def before_insert(self):
 		check_amend(self)

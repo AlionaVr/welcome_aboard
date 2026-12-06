@@ -130,6 +130,29 @@ def rendered_hash(text: str, reply_markup: dict) -> str:
 	return hashlib.sha256(content.encode()).hexdigest()
 
 
+def status_text(pending: bool, row: Row | None, retrying: bool = False) -> str:
+	"""`telegram_status` of a submitted request, shown to everyone who can open it, the requester included, so it
+	names no Telegram error (PLAN 2.2). `row`: the newest row of the current round for the approver that is not
+	Dropped; `retrying`: an earlier attempt of that row failed."""
+	if pending:
+		if row is None:
+			return "Not sent yet"
+		if row.status == WAITING:
+			return "Waiting: the approver has not connected Telegram"
+		if row.message_id:
+			return "Sent to the approver in Telegram"
+		if row.status == FAILED:
+			return "Not delivered to the approver's Telegram. An Access Admin has been notified"
+		return "Sending to the approver, retrying after an error" if retrying else "Sending to the approver"
+	if row is None or not row.message_id:
+		return "Updating the Telegram message" if row and row.status in (QUEUED, SENDING) else ""
+	if row.status == SENT:
+		return "The Telegram message shows the result"
+	if row.status == FAILED:
+		return "The Telegram message could not be updated. An Access Admin has been notified"
+	return "Updating the Telegram message"
+
+
 def _needed(request: Request, row: Row) -> bool:
 	"""A message not delivered yet is needed only while its round waits for its recipient."""
 	return request.pending and row.round == request.round and row.approver == request.approver
