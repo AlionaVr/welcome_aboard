@@ -8,7 +8,6 @@ from frappe.model.document import Document
 from welcome_aboard.approval import transitions
 from welcome_aboard.approval.permissions import check_amend
 from welcome_aboard.approval.rounds import sync_todo
-from welcome_aboard.telegram import direct
 
 
 class AccessRequest(Document):
@@ -66,7 +65,6 @@ class AccessRequest(Document):
 
 	def on_submit(self):
 		sync_todo(self)
-		direct.enqueue_send(self.name)
 
 	def on_update_after_submit(self):
 		sync_todo(self)

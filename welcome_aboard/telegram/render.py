@@ -7,27 +7,54 @@ import html
 
 import frappe
 from bs4 import BeautifulSoup
-from frappe.utils import get_datetime, get_fullname, get_url_to_form, getdate
+from frappe.model.workflow import get_workflow, has_approval_access, is_transition_condition_satisfied
+from frappe.utils import cint, get_datetime, get_fullname, get_url_to_form, getdate
 
 from welcome_aboard.approval.rounds import is_pending
 from welcome_aboard.approval.states import APPROVED, CANCELLED, EXPIRED, REJECTED
-from welcome_aboard.core import message
+from welcome_aboard.core import callback_data, message
 from welcome_aboard.core.message import RenderedMessage, RequestView, ServiceLine
 
-# T17 builds the buttons from the approver's Workflow transitions (PLAN 3.5).
-DECISIONS = ("A", "R")
+# Workflow action -> button code.
+CODES = {action: code for code, action in callback_data.ACTIONS.items()}
 
 
-def render_for(doc, recipient: str) -> RenderedMessage:
-	"""Decision buttons while the request waits for `recipient`; the status line once it is decided."""
-	pending = is_pending(doc)
+def render_row(doc, row) -> RenderedMessage:
+	"""The message of one outbox row: decision buttons while the request waits for its recipient in its round,
+	the status line once it no longer does. A message of an earlier round keeps how that round ended."""
+	if cint(row.round) != cint(doc.notification_round):
+		actions, status = (), row.round_status or None
+	elif is_pending(doc):
+		actions, status = (decisions(doc, row.approver) if row.approver == doc.approver else ()), None
+	else:
+		actions, status = (), status_line(doc, row.approver)
 	return message.render(
 		view_of(doc),
-		round_no=doc.notification_round,
-		actions=DECISIONS if pending and recipient == doc.approver else (),
-		status=None if pending else status_line(doc, recipient),
+		round_no=cint(row.round),
+		actions=actions,
+		status=status,
 		form_url=get_url_to_form(doc.doctype, doc.name),
 	)
+
+
+def decisions(doc, user: str) -> tuple[str, ...]:
+	"""Button codes of the Workflow transitions `user` can take now (PLAN 3.5): out of the current state, with a
+	code, allowed to one of their roles, passing self-approval and the condition. Frappe's own
+	`get_transitions` uses the session user, and the worker runs as Administrator."""
+	roles = set(frappe.get_roles(user))
+	codes = []
+	for transition in get_workflow(doc.doctype).transitions:
+		code = CODES.get(transition.action)
+		if (
+			code
+			and code not in codes
+			and transition.state == doc.workflow_state
+			and transition.allowed in roles
+			and has_approval_access(user, doc, transition)
+			and is_transition_condition_satisfied(transition, doc)
+		):
+			codes.append(code)
+	return tuple(codes)
 
 
 def status_line(doc, recipient: str) -> str | None:
@@ -42,6 +69,8 @@ def status_line(doc, recipient: str) -> str | None:
 			in_erpnext=doc.decision_channel == "ERPNext",
 		)
 	if state == CANCELLED:
+		if amendment := frappe.db.get_value("Access Request", {"amended_from": doc.name, "docstatus": 1}):
+			return message.replaced(amendment)
 		by = "the requester" if doc.modified_by == doc.owner else plain_text(get_fullname(doc.modified_by))
 		return message.cancelled(get_datetime(doc.modified), by)
 	if state == EXPIRED:

@@ -14,6 +14,7 @@ from welcome_aboard.approval.approver import approver_problem
 from welcome_aboard.approval.permissions import ADMIN_ROLE
 from welcome_aboard.approval.rounds import start_round
 from welcome_aboard.approval.states import APPROVED, CANCELLED, DRAFT, EXPIRED, PENDING, REJECTED
+from welcome_aboard.telegram.outbox import request_sync
 
 # (from, to) -> action, as in the Workflow; a save or cancel may not jump anywhere else.
 ACTIONS = {
@@ -120,6 +121,11 @@ def apply_state_change(doc, action: str | None, user: str) -> None:
 		doc.workflow_state = CANCELLED
 	if action != "Submit":  # Submit has just cleared the comment
 		guard_decision_comment(doc, user)
+	if action:
+		# The Telegram messages follow the new state; an amendment replaces its original (E17).
+		request_sync(doc.name)
+		if action == "Submit" and doc.amended_from:
+			request_sync(doc.amended_from)
 
 
 def guard_decision_comment(doc, user: str) -> None:

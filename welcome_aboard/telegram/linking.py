@@ -12,8 +12,7 @@ from frappe import _
 from frappe.utils import get_fullname
 
 from welcome_aboard.approval.permissions import ADMIN_ROLE
-from welcome_aboard.approval.states import PENDING
-from welcome_aboard.telegram import direct, render
+from welcome_aboard.telegram import outbox, render
 
 TOKEN_TTL_SECONDS = 15 * 60
 CONNECT_ROLES = ("Access Approver", ADMIN_ROLE)
@@ -69,14 +68,8 @@ def link(
 	finally:
 		frappe.set_user(session_user)
 
-	if row.chat_id != old_chat:
-		# T17's outbox replaces this: the new chat gets every request that waits for this approver.
-		for name in frappe.get_all(
-			"Access Request",
-			filters={"approver": user, "docstatus": 1, "workflow_state": PENDING},
-			pluck="name",
-		):
-			direct.enqueue_send(name)
+	# Also for the same chat: connecting again after unblocking the bot retries the failed sends (E12).
+	outbox.relink(user)
 	# The full name only: whoever redeems a forwarded link must not learn the login.
 	reply = _("Connected to Welcome Aboard as {0}. Approval requests will arrive in this chat.").format(
 		render.plain_text(get_fullname(user))

@@ -1,0 +1,232 @@
+"""The Telegram outbox (PLAN 2.10): one Access Request Notification row per message.
+
+`request_sync` and `sync_messages` decide which messages a request should have; they render nothing. The
+delivery worker claims one due row at a time, renders the request's current state and calls WA-1. The rules
+are in `welcome_aboard.core.outbox`; this module reads and writes the rows.
+"""
+
+import frappe
+from frappe.utils import cint, get_datetime, now_datetime
+
+from welcome_aboard.approval.rounds import is_pending
+from welcome_aboard.approval.states import PENDING
+from welcome_aboard.core import outbox as rules
+from welcome_aboard.core.delivery import Outcome, Result
+from welcome_aboard.telegram import render, wa1
+
+DOCTYPE = "Access Request Notification"
+ROW_FIELDS = ["name", "round", "approver", "chat_id", "message_id", "status"]
+# Rows per scheduler pass; the next pass takes the rest.
+BATCH = 20
+
+
+def request_sync(name: str) -> None:
+	"""Run `sync_messages(name)` once, just before this transaction commits; a rollback forgets it.
+
+	A rollback to a savepoint keeps the callback (v15 source), which is harmless: the sync reads the state
+	that is actually committed."""
+	names = frappe.flags.wa_sync_requests
+	if names is None:
+		names = frappe.flags.wa_sync_requests = set()
+		frappe.db.before_commit.add(_run_requested_syncs)
+		frappe.db.after_rollback.add(_forget_requested_syncs)
+	names.add(name)
+
+
+def _run_requested_syncs() -> None:
+	for name in sorted(frappe.flags.pop("wa_sync_requests", None) or ()):
+		sync_messages(name)
+
+
+def _forget_requested_syncs() -> None:
+	frappe.flags.pop("wa_sync_requests", None)
+
+
+def sync_messages(name: str) -> None:
+	"""Make the rows of request `name` match its state (PLAN 2.10); queued rows are delivered after commit."""
+	# The request lock serializes syncs of one request; the row locks keep a worker from claiming a row
+	# while it is being changed here.
+	doc = frappe.get_doc("Access Request", name, for_update=True)
+	rows = frappe.db.get_values(
+		DOCTYPE, {"access_request": name}, ROW_FIELDS, as_dict=True, order_by="creation", for_update=True
+	)
+	recipients = {row.approver for row in rows} | {doc.approver}
+	plan = rules.plan_sync(
+		_request_of(doc), [_row_of(row) for row in rows], _chats(recipients), now_datetime()
+	)
+	due = []
+	for row_name, values in plan.changes.items():
+		_write(row_name, values)
+		if values.get("status") == rules.QUEUED:
+			due.append(row_name)
+	if plan.new_row:
+		row = frappe.get_doc({"doctype": DOCTYPE, "access_request": name, **plan.new_row})
+		row.insert(ignore_permissions=True)  # a system record; nobody has create on the outbox
+		if row.status == rules.QUEUED:
+			due.append(row.name)
+	for row_name in due:
+		enqueue_delivery(row_name)
+
+
+def relink(user: str) -> None:
+	"""`user` connected Telegram again (PLAN 3.5, E12, E13): their failed sends get another try, and every
+	request with messages for them is synced, which moves undelivered rows to the new chat, drops messages
+	of any other chat and adds the missing ones."""
+	pending = set(
+		frappe.get_all(
+			"Access Request",
+			filters={"approver": user, "docstatus": 1, "workflow_state": PENDING},
+			pluck="name",
+		)
+	)
+	failed_sends = frappe.get_all(
+		DOCTYPE,
+		filters={"approver": user, "status": rules.FAILED, "message_id": ("is", "not set")},
+		fields=["name", "access_request"],
+	)
+	now = now_datetime()
+	for row in failed_sends:
+		if row.access_request in pending:
+			_write(row.name, rules.fresh(now))
+	with_rows = frappe.get_all(
+		DOCTYPE, filters={"approver": user, "status": ("!=", rules.DROPPED)}, pluck="access_request"
+	)
+	for name in pending | set(with_rows):
+		request_sync(name)
+
+
+def enqueue_delivery(row: str) -> None:
+	frappe.enqueue(
+		"welcome_aboard.telegram.outbox.deliver", queue="short", enqueue_after_commit=True, row=row
+	)
+
+
+def deliver(row: str) -> None:
+	"""After-commit job for one row; does nothing if the row is not due or another worker has it."""
+	# A job runs as the user who queued it; the outbox history should read as the system's.
+	frappe.set_user("Administrator")
+	claimed = _claim(row)
+	if claimed:
+		_deliver_claimed(*claimed)
+
+
+def deliver_due() -> None:
+	"""Scheduler pass every minute: due retries and claims that ran out (a worker stopped mid-call)."""
+	frappe.set_user("Administrator")
+	for _ in range(BATCH):
+		claimed = _claim()
+		if not claimed:
+			return
+		_deliver_claimed(*claimed)
+
+
+def _claim(name: str | None = None) -> tuple[str, int] | None:
+	"""Take the next due row (or row `name` if due) in a transaction of its own, committed before any call."""
+	now = now_datetime()
+	filters = {"status": ("in", (rules.QUEUED, rules.SENDING)), "next_attempt_at": ("<=", now)}
+	if name:
+		filters["name"] = name
+	found = frappe.db.get_values(
+		DOCTYPE,
+		filters,
+		["name", "attempts"],
+		as_dict=True,
+		order_by="next_attempt_at asc",
+		limit=1,
+		for_update=True,
+		skip_locked=True,
+	)
+	if not found:
+		frappe.db.commit()  # releases the gap locks of the search
+		return None
+	row = found[0]
+	values = rules.claim(cint(row.attempts), _max_attempts(), now)
+	if values["status"] == rules.SENDING:
+		# The claim is not a delivery event, so it leaves no history.
+		frappe.db.set_value(DOCTYPE, row.name, values, update_modified=False)
+	else:
+		_write(row.name, values)
+	frappe.db.commit()
+	return (row.name, values["attempts"]) if values["status"] == rules.SENDING else None
+
+
+def _deliver_claimed(name: str, attempts: int) -> None:
+	row = frappe.get_doc(DOCTYPE, name)
+	doc = frappe.get_doc("Access Request", row.access_request)
+	chat = _chats({row.approver}).get(row.approver, "")
+	problem = rules.delivery_problem(_request_of(doc), _row_of(row), chat)
+	if problem:
+		_finish(
+			name,
+			attempts,
+			{"status": rules.DROPPED, "next_attempt_at": None, "resync": 0, "last_error": problem},
+		)
+		return
+	rendered = render.render_row(doc, row)
+	shown = rules.rendered_hash(rendered.text, rendered.reply_markup)
+	# No transaction stays open during the HTTP call.
+	frappe.db.commit()
+	if not row.message_id:
+		result = wa1.send(row.chat_id, rendered, doc.name)
+	elif shown == row.rendered_hash:
+		result = Result(Outcome.SENT)  # Telegram already shows this
+	else:
+		result = wa1.edit(row.chat_id, int(row.message_id), rendered, doc.name)
+	_finish(name, attempts, result=result, shown=shown)
+
+
+def _finish(name: str, attempts: int, values: dict | None = None, *, result=None, shown=None) -> None:
+	"""Write the attempt's outcome, unless the claim ran out and another worker has taken the row."""
+	row = frappe.get_doc(DOCTYPE, name, for_update=True)
+	if row.status != rules.SENDING or cint(row.attempts) != attempts:
+		frappe.db.commit()
+		frappe.logger("welcome_aboard").warning(f"{name}: claim lost, result of attempt {attempts} dropped")
+		return
+	if values is None:
+		values = rules.after_attempt(
+			result,
+			attempts=attempts,
+			max_attempts=_max_attempts(),
+			resync=bool(row.resync),
+			sent_now=shown,
+			now=now_datetime(),
+		)
+	row.update(values)
+	row.save(ignore_permissions=True)  # a system record; nobody has write on the outbox
+	if row.status == rules.QUEUED and get_datetime(row.next_attempt_at) <= now_datetime():
+		enqueue_delivery(name)  # the request changed during the call
+	frappe.db.commit()
+
+
+def _write(name: str, values: dict) -> None:
+	if set(values) == {"resync"}:
+		# A note for the worker that holds the row, not a delivery event.
+		frappe.db.set_value(DOCTYPE, name, values, update_modified=False)
+		return
+	row = frappe.get_doc(DOCTYPE, name)
+	row.update(values)
+	# A save, so the history keeps every attempt and Notifications see the status change (PLAN 2.8, 2.9).
+	row.save(ignore_permissions=True)  # a system record; nobody has write on the outbox
+
+
+def _request_of(doc) -> rules.Request:
+	return rules.Request(is_pending(doc), cint(doc.notification_round), doc.approver)
+
+
+def _row_of(row) -> rules.Row:
+	return rules.Row(
+		row.name, cint(row.round), row.approver, row.chat_id or "", row.message_id or "", row.status
+	)
+
+
+def _chats(users: set) -> dict:
+	"""Linked chat of each user who has one (Telegram Link is named by its user)."""
+	users = [user for user in users if user]
+	if not users:
+		return {}
+	links = frappe.get_all("Telegram Link", filters={"name": ("in", users)}, fields=["name", "chat_id"])
+	return {link.name: link.chat_id for link in links}
+
+
+def _max_attempts() -> int:
+	return max(1, cint(frappe.get_cached_doc("Welcome Aboard Settings").max_delivery_attempts))

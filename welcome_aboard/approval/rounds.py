@@ -5,15 +5,16 @@ from datetime import timedelta
 import frappe
 from frappe import _
 from frappe.desk.form import assign_to
-from frappe.utils import cint, flt, format_datetime, get_fullname, getdate, now_datetime
+from frappe.utils import cint, flt, format_datetime, get_datetime, get_fullname, getdate, now_datetime
 
 from welcome_aboard.approval.approver import resolve_approver
-from welcome_aboard.approval.states import PENDING
-from welcome_aboard.core import expiry
+from welcome_aboard.approval.states import EXPIRED, PENDING
+from welcome_aboard.core import expiry, message
 
 
 def start_round(doc, approver: str | None = None) -> None:
 	"""Send `doc` to an approver. The only writer of the round fields; call it before the row is written."""
+	ending = doc.get_doc_before_save() if cint(doc.notification_round) else None
 	doc.approver = resolve_approver(doc, approver)
 	doc.approver_name = get_fullname(doc.approver)
 	doc.notification_round = cint(doc.notification_round) + 1
@@ -26,6 +27,25 @@ def start_round(doc, approver: str | None = None) -> None:
 		_("Round {0}: waiting for {1} to decide by {2}.").format(
 			doc.notification_round, doc.approver_name, format_datetime(doc.expires_at)
 		),
+	)
+	if ending:
+		_close_round(doc, ending)
+
+
+def _close_round(doc, ending) -> None:
+	"""The messages of the round that just ended keep how it ended (E4); its fields are overwritten now.
+
+	A new round starts either from Expired (Resubmit) or while Pending (Reassign)."""
+	if ending.workflow_state == EXPIRED:
+		ended = message.expired(get_datetime(ending.expires_at))
+	else:
+		ended = message.reassigned(doc.approver_name)
+	frappe.db.set_value(
+		"Access Request Notification",
+		{"access_request": doc.name, "round": ending.notification_round},
+		"round_status",
+		ended,
+		update_modified=False,
 	)
 
 

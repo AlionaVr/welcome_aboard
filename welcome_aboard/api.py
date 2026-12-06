@@ -10,7 +10,7 @@ from frappe import _
 from welcome_aboard.approval import transitions
 from welcome_aboard.approval.rounds import is_pending
 from welcome_aboard.core import callback_data, message
-from welcome_aboard.telegram import direct, linking, render
+from welcome_aboard.telegram import linking, outbox, render
 
 INTEGRATION_ROLE = "WA Integration"
 DONE_TOASTS = {"Approve": "Approved ✅", "Reject": "Rejected ❌"}
@@ -49,11 +49,11 @@ def decide_access_request(
 	if result["status"] == "not_allowed":
 		return _not_allowed()
 
-	doc = frappe.get_doc("Access Request", request)
-	if not is_pending(doc) and str(message_id).isdecimal():
-		direct.enqueue_edit(doc.name, presser.chat_id, int(message_id), presser.user)
 	if result["status"] == "ok":
 		return _answer("done", DONE_TOASTS[workflow_action])
+	doc = frappe.get_doc("Access Request", request)
+	# The pressed message may still show buttons, for example after a failed edit (E3).
+	outbox.request_sync(doc.name)
 	# The presser's own decision needs no alert (PLAN 3.4).
 	toast = render.status_line(doc, presser.user) or _("This message is out of date.")
 	return _answer("outdated", toast, alert=doc.decided_by != presser.user)
