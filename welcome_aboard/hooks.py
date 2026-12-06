@@ -299,4 +299,32 @@ fixtures = [
 		"filters": [["name", "in", ["Submit", "Approve", "Reject", "Cancel", "Expire", "Resubmit"]]],
 	},
 	{"dt": "Workflow", "filters": [["name", "=", "Access Request Approval"]]},
+	# Manager dashboard (T29), by name: a card an admin adds later in the UI stays out of git.
+	{
+		"dt": "Number Card",
+		"filters": [
+			[
+				"name",
+				"in",
+				[
+					"Pending Now",
+					"Overdue Pending",
+					"Approved (Last 30 Days)",
+					"Rejected (Last 30 Days)",
+					"Expired (Last 30 Days)",
+					"Avg Hours to Decision (Last 30 Days)",
+				],
+			]
+		],
+	},
+	{
+		"dt": "Dashboard Chart",
+		"filters": [
+			["name", "in", ["Requests per Week", "Request Status Split", "Avg Hours to Decision per Week"]]
+		],
+	},
+	{"dt": "Report", "filters": [["name", "in", ["Pending Requests (Oldest First)"]]]},
+	# Last, because it links the cards, charts and report. Its module stays empty, or a desk save in
+	# developer mode would also write it under welcome_aboard/workspace/.
+	{"dt": "Workspace", "filters": [["name", "in", ["Welcome Aboard"]]]},
 ]
