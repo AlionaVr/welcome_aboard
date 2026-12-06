@@ -184,3 +184,20 @@ class TestStatusLines(TestCase):
 	def test_dates_do_not_depend_on_the_locale(self):
 		self.assertEqual(message.format_date(date(2027, 1, 5)), "05 Jan 2027")
 		self.assertEqual(message.format_datetime(datetime(2026, 5, 31, 0, 0)), "31 May 2026 00:00")
+
+
+class TestToast(TestCase):
+	def test_short_toast_is_unchanged(self):
+		self.assertEqual(message.toast("Approved ✅"), "Approved ✅")
+
+	def test_long_status_line_is_clipped_to_the_limit(self):
+		line = message.rejected("A" * 300, AT)
+		clipped = message.toast(line)
+		self.assertTrue(clipped.startswith("❌ Rejected by AAA"))
+		self.assertTrue(clipped.endswith(message.ELLIPSIS))
+		self.assertLessEqual(message._units(clipped), message.TOAST_LIMIT)
+
+	def test_limit_counts_utf16_units(self):
+		clipped = message.toast("😀" * 150)  # 300 UTF-16 units
+		self.assertLessEqual(message._units(clipped), message.TOAST_LIMIT)
+		self.assertEqual(set(clipped[:-1]), {"😀"})  # whole emoji only, then the ellipsis

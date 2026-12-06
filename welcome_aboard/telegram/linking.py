@@ -77,8 +77,9 @@ def link(
 			pluck="name",
 		):
 			direct.enqueue_send(name)
-	reply = _("Connected to Welcome Aboard as {0} ({1}). Approval requests will arrive in this chat.").format(
-		render.plain_text(get_fullname(user)), user
+	# The full name only: whoever redeems a forwarded link must not learn the login.
+	reply = _("Connected to Welcome Aboard as {0}. Approval requests will arrive in this chat.").format(
+		render.plain_text(get_fullname(user))
 	)
 	if old_chat and old_chat != row.chat_id:
 		reply += " " + _("The Telegram account connected before is disconnected.")

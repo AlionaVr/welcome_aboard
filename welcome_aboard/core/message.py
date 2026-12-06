@@ -14,6 +14,8 @@ from welcome_aboard.core import callback_data
 
 PARSE_MODE = "HTML"
 TEXT_LIMIT = 4096
+# answerCallbackQuery refuses a longer text, and the press then shows no feedback at all.
+TOAST_LIMIT = 200
 ELLIPSIS = "…"
 SEPARATOR = " · "
 # Fixed English names: strftime("%b") depends on the server locale.
@@ -98,6 +100,11 @@ def expired(expires_at: datetime) -> str:
 
 def reassigned(to: str) -> str:
 	return f"↪️ Reassigned to {to}"
+
+
+def toast(text: str) -> str:
+	"""The answer to a button press, clipped to Telegram's limit."""
+	return _clip(text, TOAST_LIMIT)
 
 
 def format_date(value: date) -> str:

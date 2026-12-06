@@ -50,7 +50,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-06 19:33:35.133175",
+ "modified": "2026-12-06 22:36:15.667484",
  "modified_by": "Administrator",
  "module": "Welcome Aboard",
  "name": "Telegram Link",
@@ -58,28 +58,16 @@
  "owner": "Administrator",
  "permissions": [
   {
-   "create": 1,
    "delete": 1,
-   "email": 1,
-   "export": 1,
-   "print": 1,
    "read": 1,
    "report": 1,
-   "role": "System Manager",
-   "share": 1,
-   "write": 1
+   "role": "System Manager"
   },
   {
-   "create": 1,
    "delete": 1,
-   "email": 1,
-   "export": 1,
-   "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Access Admin",
-   "share": 1,
-   "write": 1
+   "role": "Access Admin"
   },
   {
    "read": 1,

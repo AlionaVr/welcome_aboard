@@ -9,7 +9,7 @@ from frappe import _
 
 from welcome_aboard.approval import transitions
 from welcome_aboard.approval.rounds import is_pending
-from welcome_aboard.core import callback_data
+from welcome_aboard.core import callback_data, message
 from welcome_aboard.telegram import direct, linking, render
 
 INTEGRATION_ROLE = "WA Integration"
@@ -72,4 +72,4 @@ def _not_allowed() -> dict:
 
 
 def _answer(code: str, toast: str, alert: bool = False) -> dict:
-	return {"code": code, "toast": toast, "show_alert": alert}
+	return {"code": code, "toast": message.toast(toast), "show_alert": alert}
