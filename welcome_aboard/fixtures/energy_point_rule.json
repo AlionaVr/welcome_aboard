@@ -1,0 +1,20 @@
+[
+ {
+  "apply_only_once": 1,
+  "condition": "doc.workflow_state in (\"Approved\", \"Rejected\") and doc.decided_by",
+  "docstatus": 0,
+  "doctype": "Energy Point Rule",
+  "enabled": 1,
+  "field_to_check": null,
+  "for_assigned_users": 0,
+  "for_doc_event": "Custom",
+  "max_points": 0,
+  "modified": "2026-12-06 23:46:43.257205",
+  "multiplier_field": null,
+  "name": "On Access Request Decision",
+  "points": 5,
+  "reference_doctype": "Access Request",
+  "rule_name": "On Access Request Decision",
+  "user_field": "decided_by"
+ }
+]

@@ -83,7 +83,8 @@ required_apps = ["erpnext"]
 # ------------
 
 # before_install = "welcome_aboard.install.before_install"
-# after_install = "welcome_aboard.install.after_install"
+# install-app marks every patch as done without running it, so a new site runs this one here.
+after_install = "welcome_aboard.patches.enable_energy_points.execute"
 
 # Uninstallation
 # ------------
@@ -311,6 +312,9 @@ fixtures = [
 		"dt": "Notification",
 		"filters": [["name", "in", ["Access Request Decided", "Telegram Delivery Problem"]]],
 	},
+	# Points for deciding a request. Energy Point Settings is no fixture: a Single is re-imported whole on every
+	# migrate, which would reset its allocation dates; patches/enable_energy_points.py turns it on once.
+	{"dt": "Energy Point Rule", "filters": [["name", "in", ["On Access Request Decision"]]]},
 	# Manager dashboard (T29), by name: a card an admin adds later in the UI stays out of git.
 	{
 		"dt": "Number Card",

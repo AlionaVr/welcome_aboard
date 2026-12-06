@@ -29,6 +29,10 @@ This repository is public: never copy text from `~/test-task/docs/TASK.md` into 
     - every `@frappe.whitelist()` method checks its caller; no `allow_guest`;
     - `ignore_permissions=True` only with a comment saying why;
     - calls to Activepieces run after commit (`enqueue_after_commit`), never inside the request transaction.
+- A site setting the process needs (Energy Points on) comes from a one-time patch that `after_install` also runs:
+  `install-app` marks every patch as done without running it. Never ship a Single as a fixture: migrate re-imports
+  it whole every time. Fixture sync re-imports each record with `force` (delete, then insert), so the first sync
+  re-creates a record made in the desk (v15 source).
 - Secrets live on the site only (Password fields of Welcome Aboard Settings, `site_config.json`). Never export Welcome
   Aboard Settings, User records or API keys as fixtures: a fixture is a committed file.
 - `apps.json` clones `main`: never rewrite its pushed history.
