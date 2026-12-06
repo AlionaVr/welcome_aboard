@@ -325,6 +325,9 @@ fixtures = [
 					"Rejected (Last 30 Days)",
 					"Expired (Last 30 Days)",
 					"Avg Hours to Decision (Last 30 Days)",
+					"Waiting for Telegram Link",
+					"Delivery Failed (Last 7 Days)",
+					"Delivery Stuck",
 				],
 			]
 		],
