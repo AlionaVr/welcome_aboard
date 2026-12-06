@@ -306,6 +306,11 @@ fixtures = [
 		"filters": [["name", "in", ["Submit", "Approve", "Reject", "Cancel", "Expire", "Resubmit"]]],
 	},
 	{"dt": "Workflow", "filters": [["name", "=", "Access Request Approval"]]},
+	# Bell notifications (PLAN 2.9), by name, like the dashboard below.
+	{
+		"dt": "Notification",
+		"filters": [["name", "in", ["Access Request Decided", "Telegram Delivery Problem"]]],
+	},
 	# Manager dashboard (T29), by name: a card an admin adds later in the UI stays out of git.
 	{
 		"dt": "Number Card",
