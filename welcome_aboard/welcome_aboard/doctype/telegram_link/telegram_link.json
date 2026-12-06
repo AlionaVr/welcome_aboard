@@ -50,7 +50,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-06 15:36:55.727977",
+ "modified": "2026-12-06 19:33:35.133175",
  "modified_by": "Administrator",
  "module": "Welcome Aboard",
  "name": "Telegram Link",
@@ -80,6 +80,15 @@
    "role": "Access Admin",
    "share": 1,
    "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Access Approver"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Access Manager"
   }
  ],
  "row_format": "Dynamic",

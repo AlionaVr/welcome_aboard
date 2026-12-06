@@ -1,7 +1,8 @@
-"""Row-level access to Access Request (PLAN 2.4).
+"""Row-level access to Access Request and Telegram Link (PLAN 2.4).
 
 Roles grant the rights; these hooks only narrow them. Access Admin may use its rights on every request and
 Access Manager may read every request; everyone else reaches only the requests they filed or must decide.
+An approver reads only their own Telegram Link.
 """
 
 import frappe
@@ -41,6 +42,24 @@ def has_permission(doc, ptype: str | None = None, user: str | None = None) -> bo
 	if MANAGER_ROLE in roles and (ptype or "read") in READ_PTYPES:
 		return None
 	return False
+
+
+def link_query_conditions(user: str | None = None) -> str:
+	"""`permission_query_conditions` hook for Telegram Link."""
+	user = user or frappe.session.user
+	if sees_all_links(user):
+		return ""
+	return f"`tabTelegram Link`.`user` = {frappe.db.escape(user)}"
+
+
+def link_has_permission(doc, ptype: str | None = None, user: str | None = None) -> bool | None:
+	"""`has_permission` hook for Telegram Link; the roles decide what each may do with the rows it reaches."""
+	user = user or frappe.session.user
+	return None if sees_all_links(user) or doc.user == user else False
+
+
+def sees_all_links(user: str) -> bool:
+	return sees_all(user) or "System Manager" in frappe.get_roles(user)
 
 
 def check_amend(doc) -> None:
