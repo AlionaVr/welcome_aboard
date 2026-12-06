@@ -137,11 +137,13 @@ required_apps = ["erpnext"]
 permission_query_conditions = {
 	"Access Request": "welcome_aboard.approval.permissions.query_conditions",
 	"Telegram Link": "welcome_aboard.approval.permissions.link_query_conditions",
+	"Access Request Notification": "welcome_aboard.approval.permissions.outbox_query_conditions",
 }
 
 has_permission = {
 	"Access Request": "welcome_aboard.approval.permissions.has_permission",
 	"Telegram Link": "welcome_aboard.approval.permissions.link_has_permission",
+	"Access Request Notification": "welcome_aboard.approval.permissions.outbox_has_permission",
 }
 
 # DocType Class

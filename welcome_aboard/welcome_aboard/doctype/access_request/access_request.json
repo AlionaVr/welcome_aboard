@@ -269,8 +269,14 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
- "links": [],
- "modified": "2026-12-06 19:40:57.323024",
+ "links": [
+  {
+   "group": "Telegram",
+   "link_doctype": "Access Request Notification",
+   "link_fieldname": "access_request"
+  }
+ ],
+ "modified": "2026-12-06 23:23:35.209931",
  "modified_by": "Administrator",
  "module": "Welcome Aboard",
  "name": "Access Request",

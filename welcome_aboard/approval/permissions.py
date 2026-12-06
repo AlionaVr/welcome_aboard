@@ -1,8 +1,8 @@
-"""Row-level access to Access Request and Telegram Link (PLAN 2.4).
+"""Row-level access to Access Request, Telegram Link and the outbox (PLAN 2.4).
 
 Roles grant the rights; these hooks only narrow them. Access Admin may use its rights on every request and
 Access Manager may read every request; everyone else reaches only the requests they filed or must decide.
-An approver reads only their own Telegram Link.
+An approver reads only their own Telegram Link and the outbox rows addressed to them.
 """
 
 import frappe
@@ -60,6 +60,20 @@ def link_has_permission(doc, ptype: str | None = None, user: str | None = None) 
 
 def sees_all_links(user: str) -> bool:
 	return sees_all(user) or "System Manager" in frappe.get_roles(user)
+
+
+def outbox_query_conditions(user: str | None = None) -> str:
+	"""`permission_query_conditions` hook for Access Request Notification."""
+	user = user or frappe.session.user
+	if sees_all_links(user):
+		return ""
+	return f"`tabAccess Request Notification`.`approver` = {frappe.db.escape(user)}"
+
+
+def outbox_has_permission(doc, ptype: str | None = None, user: str | None = None) -> bool | None:
+	"""`has_permission` hook for Access Request Notification: an approver opens only the rows sent to them."""
+	user = user or frappe.session.user
+	return None if sees_all_links(user) or doc.approver == user else False
 
 
 def check_amend(doc) -> None:
