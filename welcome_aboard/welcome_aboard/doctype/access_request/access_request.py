@@ -66,7 +66,7 @@ class AccessRequest(Document):
 
 	def on_submit(self):
 		sync_todo(self)
-		direct.enqueue_send(self)
+		direct.enqueue_send(self.name)
 
 	def on_update_after_submit(self):
 		sync_todo(self)

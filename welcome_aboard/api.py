@@ -10,7 +10,7 @@ from frappe import _
 from welcome_aboard.approval import transitions
 from welcome_aboard.approval.rounds import is_pending
 from welcome_aboard.core import callback_data
-from welcome_aboard.telegram import direct, render
+from welcome_aboard.telegram import direct, linking, render
 
 INTEGRATION_ROLE = "WA Integration"
 DONE_TOASTS = {"Approve": "Approved ✅", "Reject": "Rejected ❌"}
@@ -57,6 +57,14 @@ def decide_access_request(
 	# The presser's own decision needs no alert (PLAN 3.4).
 	toast = render.status_line(doc, presser.user) or _("This message is out of date.")
 	return _answer("outdated", toast, alert=doc.decided_by != presser.user)
+
+
+@frappe.whitelist(methods=["POST"])
+def link_telegram(token, telegram_user_id, chat_id, chat_type, username=None) -> dict:
+	"""`/start <token>` in the bot (PLAN 2.7). WA-2 sends `reply` back to the chat as plain text."""
+	frappe.only_for(INTEGRATION_ROLE)
+	code, reply = linking.link(token, str(telegram_user_id), str(chat_id), chat_type, username)
+	return {"code": code, "reply": reply}
 
 
 def _not_allowed() -> dict:

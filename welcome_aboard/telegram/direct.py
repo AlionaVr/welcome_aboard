@@ -13,9 +13,9 @@ from welcome_aboard.core.delivery import Outcome
 from welcome_aboard.telegram import render, wa1
 
 
-def enqueue_send(doc) -> None:
+def enqueue_send(name: str) -> None:
 	frappe.enqueue(
-		"welcome_aboard.telegram.direct.send_request", queue="short", enqueue_after_commit=True, name=doc.name
+		"welcome_aboard.telegram.direct.send_request", queue="short", enqueue_after_commit=True, name=name
 	)
 
 
