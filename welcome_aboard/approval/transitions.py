@@ -41,6 +41,10 @@ class TransitionNotAllowed(frappe.ValidationError):
 	pass
 
 
+class Outdated(TransitionNotAllowed):
+	"""The call names a round or a state that is over (PLAN 3.4 `outdated`)."""
+
+
 def validate_draft_state(doc) -> None:
 	"""From `validate`: a draft only becomes Pending through Submit, never through a saved state value."""
 	if doc.docstatus == 0 and doc.workflow_state not in (None, "", DRAFT):
@@ -181,8 +185,9 @@ def warn_duplicates(doc) -> None:
 def transition(name: str, action: str, user: str, channel: str, check=None) -> dict:
 	"""Apply `action` to request `name` as `user` under a row lock; a refusal changes nothing.
 
-	For the decide API and the expiry job. `check(doc)` may raise TransitionNotAllowed after the fresh read.
-	Returns {"status": "ok", "state": ...} or {"status": "not_allowed", "message": ...}, never an HTTP 500.
+	For the decide API and the expiry job. `check(doc)` may raise TransitionNotAllowed or Outdated after the
+	fresh read. Returns {"status": "ok", "state": ...} or {"status": "not_allowed" or "outdated", "message": ...},
+	never an HTTP 500.
 	"""
 	session_user = frappe.session.user
 	frappe.db.savepoint(SAVEPOINT)
@@ -210,7 +215,7 @@ def transition(name: str, action: str, user: str, channel: str, check=None) -> d
 					"content": _("{0} by {1} via {2} refused: {3}").format(action, user, channel, message),
 				}
 			).insert(ignore_permissions=True)  # a system note; the refused user may not be allowed to comment
-		return {"status": "not_allowed", "message": message}
+		return {"status": "outdated" if isinstance(e, Outdated) else "not_allowed", "message": message}
 	finally:
 		frappe.flags.wa_channel = None
 		frappe.set_user(session_user)
