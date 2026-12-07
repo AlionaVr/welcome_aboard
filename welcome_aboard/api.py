@@ -50,8 +50,10 @@ def decide_access_request(
 			related = inbound.related(press, row, doc.approver)
 			raise (transitions.TransitionNotAllowed if related else transitions.Unrelated)(problem)
 		if not is_pending(doc) or doc.notification_round != int(round):
-			# From the locked document: a later plain read may return the snapshot taken before the lock.
-			outdated.update(toast=render.status_line(doc, presser.user), own=doc.decided_by == presser.user)
+			# From the locked document: a later plain read may return the snapshot taken before the lock. While
+			# the request waits, a press from an earlier round gets how that round ended (E4).
+			toast = render.status_line(doc, presser.user) or outbox.round_status(doc.name, int(round))
+			outdated.update(toast=toast, own=doc.decided_by == presser.user)
 			raise transitions.Outdated(_("The request no longer waits for this decision."))
 
 	result = transitions.transition(name, workflow_action, presser.user, "Telegram", check)

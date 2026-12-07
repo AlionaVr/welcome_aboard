@@ -67,7 +67,7 @@ def process(doc) -> None:
 
 
 def action_of(doc) -> str | None:
-	"""The transition this save makes, or None if the state stays."""
+	"""The transition this save makes; Reassign when `reassign` asked for it; None if nothing happens."""
 	# A submit outside apply_workflow gets its state only after before_submit (v15), so the action decides.
 	if doc._action == "submit":
 		return "Submit"
@@ -76,7 +76,8 @@ def action_of(doc) -> str | None:
 	# A REST cancel leaves the state as it was (v15 skips the workflow on cancel), so the target is implied.
 	new = CANCELLED if doc._action == "cancel" else doc.workflow_state
 	if old == new and doc._action != "cancel":
-		return None
+		# Reassign changes no state: only `reassign` sets the flag, so a plain save cannot start a round (R1).
+		return "Reassign" if doc.flags.wa_reassign_to else None
 	if (old, new) not in ACTIONS:
 		frappe.throw(_("A request cannot move from {0} to {1}.").format(old, new), TransitionNotAllowed)
 	return ACTIONS[old, new]
@@ -106,6 +107,13 @@ def validate_transition(doc, action: str, user: str) -> None:
 	elif action == "Expire":
 		if not doc.expires_at or get_datetime(doc.expires_at) > now_datetime():
 			refuse(_("The request has not expired yet."))
+	elif action == "Reassign":
+		if not is_admin(user):
+			refuse(_("Only an Access Admin can reassign a request."))
+		if doc.workflow_state != PENDING:
+			refuse(_("Only a request that waits for a decision can be reassigned."))
+		if doc.flags.wa_reassign_to == doc.get_doc_before_save().approver:
+			refuse(_("{0} already decides this request.").format(doc.approver_name or doc.approver))
 
 
 def apply_state_change(doc, action: str | None, user: str) -> None:
@@ -115,6 +123,8 @@ def apply_state_change(doc, action: str | None, user: str) -> None:
 		doc.update({field: fresh.get(field) for field in RESET_ON_SUBMIT})
 	if action in ("Submit", "Resubmit"):
 		start_round(doc)
+	elif action == "Reassign":
+		start_round(doc, doc.flags.wa_reassign_to)  # checks the new approver like any other (2.5)
 	elif action in ("Approve", "Reject"):
 		doc.decided_by = user
 		doc.decided_at = now_datetime()

@@ -162,6 +162,14 @@ def record_orphan(name: str, round_no: int, user: str, chat_id: str, message_id:
 	).insert(ignore_permissions=True)  # a system row: nobody creates outbox rows in the desk
 
 
+def round_status(name: str, round_no: int) -> str | None:
+	"""How round `round_no` of request `name` ended, e.g. "Reassigned to …"; None while it runs. A plain read: a
+	round that ended after this transaction's snapshot is missed, and the caller falls back to a generic text."""
+	return frappe.db.get_value(
+		DOCTYPE, {"access_request": name, "round": round_no, "round_status": ("is", "set")}, "round_status"
+	)
+
+
 def status_text(doc) -> str | None:
 	"""The virtual `telegram_status` field of a request (PLAN 2.2); None for a draft."""
 	if doc.docstatus == 0:
