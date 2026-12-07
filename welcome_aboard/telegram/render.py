@@ -21,11 +21,15 @@ CODES = {action: code for code, action in callback_data.ACTIONS.items()}
 
 def render_row(doc, row) -> RenderedMessage:
 	"""The message of one outbox row: decision buttons while the request waits for its recipient in its round,
-	the status line once it no longer does. A message of an earlier round keeps how that round ended."""
+	the status line once it no longer does. A message of an earlier round keeps how that round ended. A reminder
+	(a row with `reply_to`) also names the deadline while it waits."""
+	reminder = bool(row.reply_to)
 	if cint(row.round) != cint(doc.notification_round):
 		actions, status = (), row.round_status or None
 	elif is_pending(doc):
-		actions, status = (decisions(doc, row.approver) if row.approver == doc.approver else ()), None
+		waits = row.approver == doc.approver
+		actions = decisions(doc, row.approver) if waits else ()
+		status = message.waiting(get_datetime(doc.expires_at)) if waits and reminder else None
 	else:
 		actions, status = (), status_line(doc, row.approver)
 	return message.render(
@@ -34,6 +38,7 @@ def render_row(doc, row) -> RenderedMessage:
 		actions=actions,
 		status=status,
 		form_url=get_url_to_form(doc.doctype, doc.name),
+		reminder=reminder,
 	)
 
 

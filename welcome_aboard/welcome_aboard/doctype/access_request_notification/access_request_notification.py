@@ -23,6 +23,7 @@ class AccessRequestNotification(Document):
 		message_id: DF.Data | None
 		next_attempt_at: DF.Datetime | None
 		rendered_hash: DF.Data | None
+		reply_to: DF.Data | None
 		resync: DF.Check
 		round: DF.Int
 		round_status: DF.SmallText | None

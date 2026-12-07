@@ -26,8 +26,8 @@ PENDING = Request(pending=True, round=1, approver=APPROVER)
 DECIDED = Request(pending=False, round=1, approver=APPROVER)
 
 
-def row(name="r1", *, round=1, approver=APPROVER, chat_id=CHAT, message_id="", status=QUEUED):
-	return Row(name, round, approver, chat_id, message_id, status)
+def row(name="r1", *, round=1, approver=APPROVER, chat_id=CHAT, message_id="", status=QUEUED, reply_to=""):
+	return Row(name, round, approver, chat_id, message_id, status, reply_to)
 
 
 def sync(request, rows, chats=None):
@@ -138,6 +138,63 @@ class TestPlanSync(TestCase):
 		first = sync(PENDING, [])
 		r = row(status=first.new_row["status"])
 		self.assertEqual(sync(PENDING, [r]), outbox.SyncPlan({}, None))
+
+
+class TestReminder(TestCase):
+	DUE = Request(pending=True, round=1, approver=APPROVER, reminder_due=True)
+
+	def test_due_reminder_replies_to_the_delivered_message(self):
+		plan = sync(self.DUE, [row(message_id="77", status=SENT)])
+		self.assertEqual(plan.new_row["reply_to"], "77")
+		self.assertEqual((plan.new_row["status"], plan.new_row["chat_id"]), (QUEUED, CHAT))
+		self.assertEqual((plan.new_row["round"], plan.new_row["approver"]), (1, APPROVER))
+
+	def test_not_due_adds_nothing(self):
+		self.assertIsNone(sync(PENDING, [row(message_id="77", status=SENT)]).new_row)
+
+	def test_once_per_round_whatever_became_of_it(self):
+		for status in (QUEUED, SENT, FAILED, DROPPED):
+			with self.subTest(status=status):
+				reminder = row("r2", message_id="", status=status, reply_to="77")
+				self.assertIsNone(sync(self.DUE, [row(message_id="77", status=SENT), reminder]).new_row)
+
+	def test_an_earlier_rounds_reminder_does_not_count(self):
+		rows = [
+			row("r1", round=1, message_id="70", status=SENT, reply_to=""),
+			row("r2", round=1, reply_to="70", status=SENT, message_id="71"),
+		]
+		rows.append(row("r3", round=2, message_id="80", status=SENT))
+		due = Request(pending=True, round=2, approver=APPROVER, reminder_due=True)
+		self.assertEqual(sync(due, rows).new_row["reply_to"], "80")
+
+	def test_no_reminder_before_the_message_is_delivered(self):
+		for status in (QUEUED, SENDING, FAILED):
+			with self.subTest(status=status):
+				self.assertIsNone(sync(self.DUE, [row(status=status)]).new_row)
+
+	def test_no_reminder_for_an_unlinked_approver(self):
+		self.assertIsNone(sync(self.DUE, [row(chat_id="", status=WAITING)], chats={}).new_row)
+
+	def test_no_reminder_for_a_decided_request(self):
+		decided = Request(pending=False, round=1, approver=APPROVER, reminder_due=True)
+		self.assertIsNone(sync(decided, [row(message_id="77", status=SENT)]).new_row)
+
+	def test_a_missing_message_comes_before_the_reminder(self):
+		# The message of the round went to another chat: the new chat gets the message first.
+		plan = sync(self.DUE, [row(chat_id="999", message_id="77", status=SENT)])
+		self.assertNotIn("reply_to", plan.new_row)
+
+	def test_an_unsent_reminder_does_not_follow_the_approver_to_a_new_chat(self):
+		rows = [row("r1", message_id="77", status=SENT), row("r2", reply_to="77")]
+		plan = sync(self.DUE, rows, chats={APPROVER: "555"})
+		self.assertEqual((plan.changes["r1"]["status"], plan.changes["r2"]["status"]), (DROPPED, DROPPED))
+		self.assertEqual((plan.new_row["chat_id"], plan.new_row.get("reply_to")), ("555", None))
+
+	def test_an_unsent_reminder_is_dropped_once_the_request_is_decided(self):
+		decided = Request(pending=False, round=1, approver=APPROVER)
+		plan = sync(decided, [row("r1", message_id="77", status=SENT), row("r2", reply_to="77")])
+		self.assertEqual(plan.changes["r2"]["status"], DROPPED)
+		self.assertEqual(plan.changes["r1"]["status"], QUEUED)
 
 
 class TestDeliveryProblem(TestCase):

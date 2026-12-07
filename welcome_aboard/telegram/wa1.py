@@ -10,8 +10,14 @@ from welcome_aboard.core.message import PARSE_MODE, RenderedMessage
 TIMEOUT_SECONDS = 40
 
 
-def send(chat_id: str, rendered: RenderedMessage, request: str) -> delivery.Result:
-	return call("send", {"chat_id": chat_id, **_content(rendered)}, request)
+def send(
+	chat_id: str, rendered: RenderedMessage, request: str, reply_to: str | None = None
+) -> delivery.Result:
+	telegram = {"chat_id": chat_id, **_content(rendered)}
+	if reply_to:
+		# A reminder quotes the round's message; if the approver deleted it, it is sent without the quote.
+		telegram["reply_parameters"] = {"message_id": int(reply_to), "allow_sending_without_reply": True}
+	return call("send", telegram, request)
 
 
 def edit(chat_id: str, message_id: int, rendered: RenderedMessage, request: str) -> delivery.Result:

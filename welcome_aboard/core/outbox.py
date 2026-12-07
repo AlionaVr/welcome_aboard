@@ -30,6 +30,7 @@ class Request:
 	pending: bool
 	round: int
 	approver: str
+	reminder_due: bool = False
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ class Row:
 	chat_id: str
 	message_id: str
 	status: str
+	reply_to: str = ""  # set on a reminder: the message it replies to
 
 
 @dataclass(frozen=True)
@@ -67,8 +69,14 @@ def plan_sync(request: Request, rows: Sequence[Row], chats: Mapping[str, str], n
 		elif not _needed(request, row):
 			changes[row.name] = _dropped()
 		elif row.chat_id != chat:
-			# Not delivered yet, so it can follow the recipient to a new chat, or wait for one.
-			changes[row.name] = {**fresh(now), "chat_id": chat} if chat else {**fresh(None), "chat_id": ""}
+			if row.reply_to:
+				# A reminder replies to a message of its chat; the new chat gets the round's message instead.
+				changes[row.name] = _dropped()
+			else:
+				# Not delivered yet, so it can follow the recipient to a new chat, or wait for one.
+				changes[row.name] = (
+					{**fresh(now), "chat_id": chat} if chat else {**fresh(None), "chat_id": ""}
+				)
 	return SyncPlan(changes, _new_row(request, rows, changes, chats, now))
 
 
@@ -172,22 +180,35 @@ def _dropped() -> dict:
 
 
 def _new_row(request, rows, changes, chats, now) -> dict | None:
-	"""A row for the waiting approver's chat, unless one exists. A Failed one counts: see `fresh`."""
+	"""A row for the waiting approver's chat, unless one exists (a Failed one counts: see `fresh`). Once the
+	reminder is due, one reminder per round, as a reply to the round's delivered message in that chat (Q8)."""
 	if not request.pending:
 		return None
 	chat = chats.get(request.approver) or ""
-	for row in rows:
-		values = changes.get(row.name, {})
-		if (
-			values.get("status", row.status) != DROPPED
-			and row.round == request.round
-			and row.approver == request.approver
-			and values.get("chat_id", row.chat_id) == chat
-		):
-			return None
+	current = [row for row in rows if row.round == request.round and row.approver == request.approver]
+	live = [
+		row
+		for row in current
+		if changes.get(row.name, {}).get("status", row.status) != DROPPED
+		and changes.get(row.name, {}).get("chat_id", row.chat_id) == chat
+	]
+	if not live:
+		return {
+			**fresh(now if chat else None),
+			"round": request.round,
+			"approver": request.approver,
+			"chat_id": chat,
+		}
+	# Once per round, whatever became of it: a re-link sends the round's message again, not the reminder.
+	if not (request.reminder_due and chat) or any(row.reply_to for row in current):
+		return None
+	original = next((row for row in live if row.message_id and not row.reply_to), None)
+	if original is None:
+		return None  # nothing to reply to yet
 	return {
-		**fresh(now if chat else None),
+		**fresh(now),
 		"round": request.round,
 		"approver": request.approver,
 		"chat_id": chat,
+		"reply_to": original.message_id,
 	}

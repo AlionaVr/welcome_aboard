@@ -75,6 +75,15 @@ class TestRender(TestCase):
 			result.reply_markup, {"inline_keyboard": [[{"text": "Open in ERPNext ↗", "url": URL}]]}
 		)
 
+	def test_reminder_has_its_own_header_and_the_same_buttons(self):
+		status = message.waiting(AT)
+		result = render(VIEW, round_no=1, actions=("A", "R"), status=status, form_url=URL, reminder=True)
+		header = "<b>⏰ Reminder: access request ACR-2026-00012</b>"
+		self.assertEqual(result.text, f"{header}{EXPECTED_TEXT.split('</b>', 1)[1]}\n\n{status}")
+		self.assertEqual(
+			result.reply_markup, render(VIEW, round_no=1, actions=("A", "R"), form_url=URL).reply_markup
+		)
+
 	def test_buttons_carry_the_round(self):
 		result = render(VIEW, round_no=3, actions=("R",))
 		self.assertEqual(
@@ -176,6 +185,10 @@ class TestStatusLines(TestCase):
 				"⌛ Expired, not decided before 06 Dec 2026 09:30",
 			),
 			(message.reassigned("Petr Sidorov"), "↪️ Reassigned to Petr Sidorov"),
+			(
+				message.waiting(datetime(2026, 12, 6, 9, 30)),
+				"⏳ Waiting for your decision until 06 Dec 2026 09:30",
+			),
 		]
 		for actual, expected in cases:
 			with self.subTest(expected=expected):

@@ -174,7 +174,13 @@ has_permission = {
 
 scheduler_events = {
 	# Outbox retries and claims that ran out (PLAN 2.10); new rows are delivered by after-commit jobs.
-	"cron": {"* * * * *": ["welcome_aboard.telegram.outbox.deliver_due"]},
+	# Expiry and reminders (Q8, E14).
+	"cron": {
+		"* * * * *": [
+			"welcome_aboard.telegram.outbox.deliver_due",
+			"welcome_aboard.approval.deadlines.run",
+		]
+	},
 }
 
 # scheduler_events = {

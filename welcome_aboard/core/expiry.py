@@ -16,3 +16,12 @@ def expires_at(needed_by: date, submitted_at: datetime, timeout: timedelta) -> d
 	if timeout <= timedelta(0):
 		raise ValueError(f"The approval timeout must be positive, got {timeout}")
 	return min(datetime.combine(needed_by, END_OF_DAY), submitted_at + timeout)
+
+
+def reminder_due(
+	submitted_at: datetime | None, delay: timedelta, expires: datetime | None, now: datetime
+) -> bool:
+	"""The approver's reminder is due once `delay` has passed since the round started, until the round expires."""
+	if submitted_at is None or delay <= timedelta(0):
+		return False
+	return submitted_at + delay <= now and (expires is None or now < expires)

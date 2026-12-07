@@ -59,13 +59,15 @@ def render(
 	actions: Sequence[str] = (),
 	status: str | None = None,
 	form_url: str | None = None,
+	reminder: bool = False,
 ) -> RenderedMessage:
 	"""Render the message for its recipient.
 
 	actions: codes of the decisions the recipient can still take, empty once the request is decided.
 	status: a status line from the functions below, shown under the request.
+	reminder: the message is the approver's reminder (Q8), sent as a reply to the round's message.
 	"""
-	header = f"🔐 Access request {view.name}"
+	header = f"⏰ Reminder: access request {view.name}" if reminder else f"🔐 Access request {view.name}"
 	tail = f"\n\n{status}" if status else ""
 	budget = TEXT_LIMIT - _units(f"{header}\n\n{tail}")
 	body = _fit_body(_body_lines(view), view.justification.strip(), budget)
@@ -100,6 +102,11 @@ def expired(expires_at: datetime) -> str:
 
 def reassigned(to: str) -> str:
 	return f"↪️ Reassigned to {to}"
+
+
+def waiting(expires_at: datetime) -> str:
+	"""The reminder's line while the request waits for its recipient."""
+	return f"⏳ Waiting for your decision until {format_datetime(expires_at)}"
 
 
 def toast(text: str) -> str:

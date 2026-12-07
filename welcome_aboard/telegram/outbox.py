@@ -6,18 +6,20 @@ are in `welcome_aboard.core.outbox`; this module reads and writes the rows.
 """
 
 import time
+from datetime import timedelta
 
 import frappe
-from frappe.utils import cint, get_datetime, now_datetime
+from frappe.utils import cint, flt, get_datetime, now_datetime
 
 from welcome_aboard.approval.rounds import is_pending
 from welcome_aboard.approval.states import PENDING
+from welcome_aboard.core import expiry
 from welcome_aboard.core import outbox as rules
 from welcome_aboard.core.delivery import Outcome, Result
 from welcome_aboard.telegram import render, wa1
 
 DOCTYPE = "Access Request Notification"
-ROW_FIELDS = ["name", "round", "approver", "chat_id", "message_id", "status"]
+ROW_FIELDS = ["name", "round", "approver", "chat_id", "message_id", "status", "reply_to"]
 # Rows per scheduler pass; the next pass takes the rest.
 BATCH = 20
 # No new claim after this: the last WA-1 call (up to wa1.TIMEOUT_SECONDS) still ends well inside the 300 s
@@ -171,6 +173,7 @@ def status_text(doc) -> str | None:
 			"round": cint(doc.notification_round),
 			"approver": doc.approver,
 			"status": ("!=", rules.DROPPED),
+			"reply_to": ("is", "not set"),  # the status is about the round's message, not its reminder
 		},
 		fields=[*ROW_FIELDS, "attempts"],
 		order_by="creation desc",
@@ -260,7 +263,7 @@ def _deliver_claimed(name: str, attempts: int) -> None:
 	# No transaction stays open during the HTTP call.
 	frappe.db.commit()
 	if not row.message_id:
-		result = wa1.send(row.chat_id, rendered, doc.name)
+		result = wa1.send(row.chat_id, rendered, doc.name, reply_to=row.reply_to)
 	elif shown == row.rendered_hash:
 		result = Result(Outcome.SENT)  # Telegram already shows this
 	else:
@@ -305,12 +308,25 @@ def _write(name: str, values: dict) -> None:
 
 
 def _request_of(doc) -> rules.Request:
-	return rules.Request(is_pending(doc), cint(doc.notification_round), doc.approver)
+	reminder_due = expiry.reminder_due(
+		# get_datetime(None) is now (v15), so an empty value stays None.
+		doc.submitted_at and get_datetime(doc.submitted_at),
+		timedelta(seconds=flt(frappe.get_cached_doc("Welcome Aboard Settings").reminder_delay)),
+		doc.expires_at and get_datetime(doc.expires_at),
+		now_datetime(),
+	)
+	return rules.Request(is_pending(doc), cint(doc.notification_round), doc.approver, reminder_due)
 
 
 def _row_of(row) -> rules.Row:
 	return rules.Row(
-		row.name, cint(row.round), row.approver, row.chat_id or "", row.message_id or "", row.status
+		row.name,
+		cint(row.round),
+		row.approver,
+		row.chat_id or "",
+		row.message_id or "",
+		row.status,
+		row.reply_to or "",
 	)
 
 
