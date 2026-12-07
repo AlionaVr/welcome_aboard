@@ -27,32 +27,36 @@ BATCH = 20
 PASS_SECONDS = 300 - 3 * wa1.TIMEOUT_SECONDS
 
 
-def request_sync(name: str, submitted: bool = False) -> None:
+def request_sync(name: str, submitted: bool = False, round_ended: tuple[int, str] | None = None) -> None:
 	"""Run `sync_messages(name)` once, just before this transaction commits; a rollback forgets it.
-	`submitted`: the request is submitted in this transaction, so it has no rows yet.
+	`submitted`: the request is submitted in this transaction, so it has no rows yet. `round_ended`: (round, how it
+	ended) for the round `start_round` just closed.
 
 	A rollback to a savepoint keeps the callback (v15 source), which is harmless: the sync reads the state
 	that is actually committed."""
-	names = frappe.flags.wa_sync_requests
-	if names is None:
-		names = frappe.flags.wa_sync_requests = {}
+	requested = frappe.flags.wa_sync_requests
+	if requested is None:
+		requested = frappe.flags.wa_sync_requests = {}
 		frappe.db.before_commit.add(_run_requested_syncs)
 		frappe.db.after_rollback.add(_forget_requested_syncs)
-	names[name] = names.get(name, True) and submitted
+	entry = requested.setdefault(name, {"submitted": True, "round_ended": None})
+	entry["submitted"] = entry["submitted"] and submitted
+	entry["round_ended"] = round_ended or entry["round_ended"]
 
 
 def _run_requested_syncs() -> None:
 	requested = frappe.flags.pop("wa_sync_requests", None) or {}
 	for name in sorted(requested):
-		sync_messages(name, submitted=requested[name])
+		sync_messages(name, **requested[name])
 
 
 def _forget_requested_syncs() -> None:
 	frappe.flags.pop("wa_sync_requests", None)
 
 
-def sync_messages(name: str, submitted: bool = False) -> None:
-	"""Make the rows of request `name` match its state (PLAN 2.10); queued rows are delivered after commit."""
+def sync_messages(name: str, submitted: bool = False, round_ended: tuple[int, str] | None = None) -> None:
+	"""Make the rows of request `name` match its state (PLAN 2.10); queued rows are delivered after commit.
+	`round_ended`: (round, how it ended), written to that round's rows so their messages keep it (E4)."""
 	# The request lock serializes syncs of one request; the row locks keep a worker from claiming a row
 	# while it is being changed here.
 	doc = frappe.get_doc("Access Request", name, for_update=True)
@@ -65,6 +69,13 @@ def sync_messages(name: str, submitted: bool = False) -> None:
 			DOCTYPE, {"access_request": name}, ROW_FIELDS, as_dict=True, order_by="creation", for_update=True
 		)
 	)
+	if round_ended:
+		# Here, under the row locks the sync takes anyway: an update earlier in the transaction would hold the
+		# rows' index range through the ToDo work, and a submit next to it deadlocked on that (P5 review 1).
+		ended_round, ended_status = round_ended
+		for row in rows:
+			if cint(row.round) == ended_round:
+				frappe.db.set_value(DOCTYPE, row.name, "round_status", ended_status, update_modified=False)
 	recipients = {row.approver for row in rows} | {doc.approver}
 	# Under lock: a plain read returns this transaction's snapshot, which may predate a re-link (T22).
 	plan = rules.plan_sync(
@@ -129,7 +140,10 @@ def pressed_row(chat_id: str, message_id: str) -> dict | None:
 	if not (chat_id and message_id):
 		return None
 	return frappe.db.get_value(
-		DOCTYPE, {"chat_id": chat_id, "message_id": message_id}, ["access_request", "approver"], as_dict=True
+		DOCTYPE,
+		{"chat_id": chat_id, "message_id": message_id},
+		["name", "access_request", "approver", "round"],
+		as_dict=True,
 	)
 
 
@@ -162,12 +176,10 @@ def record_orphan(name: str, round_no: int, user: str, chat_id: str, message_id:
 	).insert(ignore_permissions=True)  # a system row: nobody creates outbox rows in the desk
 
 
-def round_status(name: str, round_no: int) -> str | None:
-	"""How round `round_no` of request `name` ended, e.g. "Reassigned to …"; None while it runs. A plain read: a
-	round that ended after this transaction's snapshot is missed, and the caller falls back to a generic text."""
-	return frappe.db.get_value(
-		DOCTYPE, {"access_request": name, "round": round_no, "round_status": ("is", "set")}, "round_status"
-	)
+def round_status(row: str) -> str | None:
+	"""How the round of outbox row `row` ended, e.g. "Reassigned to …"; None while it runs. Locked by name: the
+	caller holds the row's request, and a plain read could return a snapshot from before the round ended."""
+	return frappe.db.get_value(DOCTYPE, row, "round_status", for_update=True)
 
 
 def status_text(doc) -> str | None:

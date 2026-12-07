@@ -21,11 +21,18 @@ class PressedRow:
 
 	request: str
 	approver: str  # the user the message was sent to
+	round: int
 
 
 def target(press: Press, row: PressedRow | None) -> str:
 	"""The request to lock: the pressed message's own; the callback data's only for an orphan."""
 	return row.request if row else press.named_request
+
+
+def pressed_round(row: PressedRow | None, named_round: int) -> int:
+	"""The round a press acts in: the pressed message's own; the callback data's only for an orphan, so forged data
+	cannot make an old message speak for a later round (P5 review 3)."""
+	return row.round if row else named_round
 
 
 def problem(press: Press, row: PressedRow | None, current_approver: str) -> str | None:

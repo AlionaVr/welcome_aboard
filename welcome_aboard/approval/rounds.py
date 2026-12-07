@@ -13,7 +13,8 @@ from welcome_aboard.core import expiry, message
 
 
 def start_round(doc, approver: str | None = None) -> None:
-	"""Send `doc` to an approver. The only writer of the round fields; call it before the row is written."""
+	"""Send `doc` to an approver. The only writer of the round fields; call it before the row is written. A round
+	that ends here is left in `doc.flags.wa_round_ended` for the sync, which writes it to that round's messages."""
 	ending = doc.get_doc_before_save() if cint(doc.notification_round) else None
 	doc.approver = resolve_approver(doc, approver)
 	doc.approver_name = get_fullname(doc.approver)
@@ -29,24 +30,16 @@ def start_round(doc, approver: str | None = None) -> None:
 		),
 	)
 	if ending:
-		_close_round(doc, ending)
+		doc.flags.wa_round_ended = (cint(ending.notification_round), _how_it_ended(doc, ending))
 
 
-def _close_round(doc, ending) -> None:
-	"""The messages of the round that just ended keep how it ended (E4); its fields are overwritten now.
+def _how_it_ended(doc, ending) -> str:
+	"""The status line the messages of the round that just ended keep (E4); its fields are overwritten now.
 
 	A new round starts either from Expired (Resubmit) or while Pending (Reassign)."""
 	if ending.workflow_state == EXPIRED:
-		ended = message.expired(get_datetime(ending.expires_at))
-	else:
-		ended = message.reassigned(doc.approver_name)
-	frappe.db.set_value(
-		"Access Request Notification",
-		{"access_request": doc.name, "round": ending.notification_round},
-		"round_status",
-		ended,
-		update_modified=False,
-	)
+		return message.expired(get_datetime(ending.expires_at))
+	return message.reassigned(doc.approver_name)
 
 
 def is_pending(doc) -> bool:

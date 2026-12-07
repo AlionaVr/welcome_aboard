@@ -108,12 +108,26 @@ def validate_transition(doc, action: str, user: str) -> None:
 		if not doc.expires_at or get_datetime(doc.expires_at) > now_datetime():
 			refuse(_("The request has not expired yet."))
 	elif action == "Reassign":
-		if not is_admin(user):
-			refuse(_("Only an Access Admin can reassign a request."))
-		if doc.workflow_state != PENDING:
-			refuse(_("Only a request that waits for a decision can be reassigned."))
-		if doc.flags.wa_reassign_to == doc.get_doc_before_save().approver:
+		check_reassign(doc, user)
+		chosen = doc.flags.wa_reassign_to
+		if chosen == user:
+			refuse(_("You cannot make yourself the approver."))
+		if chosen == doc.get_doc_before_save().approver:
 			refuse(_("{0} already decides this request.").format(doc.approver_name or doc.approver))
+
+
+def check_reassign(doc, user: str) -> None:
+	"""Whether `user` may reassign `doc` at all, whoever the new approver (2.3, 2.6); the new approver is checked by
+	`start_round` like any other."""
+	if not is_admin(user):
+		refuse(_("Only an Access Admin can reassign a request."))
+	# The requester cannot choose the approver (2.6), and neither can the employee the access is for.
+	if user in (doc.owner, frappe.db.get_value("Employee", doc.employee, "user_id")):
+		refuse(_("You cannot reassign a request that you filed or that is for you."))
+	if doc.workflow_state != PENDING:
+		refuse(_("Only a request that waits for a decision can be reassigned."))
+	if getdate(doc.needed_by) < getdate():
+		refuse(_("Needed By is in the past. Cancel the request and amend it with a new date."))
 
 
 def apply_state_change(doc, action: str | None, user: str) -> None:
@@ -138,7 +152,7 @@ def apply_state_change(doc, action: str | None, user: str) -> None:
 		guard_decision_comment(doc, user)
 	if action:
 		# The Telegram messages follow the new state; an amendment replaces its original (E17).
-		request_sync(doc.name, submitted=action == "Submit")
+		request_sync(doc.name, submitted=action == "Submit", round_ended=doc.flags.wa_round_ended)
 		if action == "Submit" and doc.amended_from:
 			request_sync(doc.amended_from)
 

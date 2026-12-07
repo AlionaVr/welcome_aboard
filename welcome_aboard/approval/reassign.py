@@ -6,7 +6,7 @@ from frappe import _
 from frappe.utils import get_fullname
 
 from welcome_aboard.approval.approver import APPROVER_ROLE, approver_problem
-from welcome_aboard.approval.transitions import is_admin
+from welcome_aboard.approval.transitions import check_reassign, is_admin
 
 
 @frappe.whitelist(methods=["POST"])
@@ -15,25 +15,27 @@ def reassign(name: str, approver: str) -> dict:
 	the new approver gets a message."""
 	_only_admin()
 	doc = frappe.get_doc("Access Request", name, for_update=True)
-	doc.flags.wa_reassign_to = approver
+	# The stored spelling: the rules compare user names exactly, while a lookup ignores case (P5 review 11).
+	doc.flags.wa_reassign_to = frappe.db.get_value("User", approver, "name") or approver
 	doc.save()  # checks write permission; `transitions.process` validates and starts the round
 	return {"approver": doc.approver, "round": doc.notification_round}
 
 
 @frappe.whitelist()
 def approver_choices(name: str) -> list[dict]:
-	"""Users who could take over `name`: the same rules as any approver (2.5), the current one left out. Read
-	here, because an Access Admin may have no read access to User."""
+	"""Users who could take over `name`: the same rules as any approver (2.5), without the current one and the
+	Access Admin asking. Read here, because an Access Admin may have no read access to User."""
 	_only_admin()
 	doc = frappe.get_doc("Access Request", name)
 	doc.check_permission("read")
+	check_reassign(doc, frappe.session.user)
 	users = set(
 		frappe.get_all("Has Role", filters={"role": APPROVER_ROLE, "parenttype": "User"}, pluck="parent")
 	)
 	return sorted(
 		(
 			{"value": user, "label": get_fullname(user)}
-			for user in users - {doc.approver}
+			for user in users - {doc.approver, frappe.session.user}
 			if not approver_problem(user, doc)
 		),
 		key=lambda choice: choice["label"],

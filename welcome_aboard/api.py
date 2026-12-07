@@ -6,6 +6,7 @@ real failures are errors.
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from welcome_aboard.approval import transitions
 from welcome_aboard.approval.rounds import is_pending
@@ -37,9 +38,10 @@ def decide_access_request(
 		return _not_allowed()
 	chat_id, message_id = str(chat_id), str(message_id)
 	found = outbox.pressed_row(chat_id, message_id)
-	row = inbound.PressedRow(found.access_request, found.approver) if found else None
+	row = inbound.PressedRow(found.access_request, found.approver, cint(found.round)) if found else None
 	press = inbound.Press(presser.user, presser.chat_id, chat_id, str(request))
 	name = inbound.target(press, row)
+	round_no = inbound.pressed_round(row, int(round))
 
 	outdated = {}
 
@@ -49,10 +51,10 @@ def decide_access_request(
 		if problem:
 			related = inbound.related(press, row, doc.approver)
 			raise (transitions.TransitionNotAllowed if related else transitions.Unrelated)(problem)
-		if not is_pending(doc) or doc.notification_round != int(round):
+		if not is_pending(doc) or doc.notification_round != round_no:
 			# From the locked document: a later plain read may return the snapshot taken before the lock. While
-			# the request waits, a press from an earlier round gets how that round ended (E4).
-			toast = render.status_line(doc, presser.user) or outbox.round_status(doc.name, int(round))
+			# the request waits, a press on a message of an earlier round gets how that round ended (E4).
+			toast = render.status_line(doc, presser.user) or (found and outbox.round_status(found.name))
 			outdated.update(toast=toast, own=doc.decided_by == presser.user)
 			raise transitions.Outdated(_("The request no longer waits for this decision."))
 
@@ -61,7 +63,7 @@ def decide_access_request(
 		return _not_allowed()
 	if row is None:
 		# Authorized as the current approver in their linked chat; the request is still locked.
-		outbox.record_orphan(name, int(round), presser.user, chat_id, message_id)
+		outbox.record_orphan(name, round_no, presser.user, chat_id, message_id)
 	if result["status"] == "ok":
 		return _answer("done", DONE_TOASTS[workflow_action])
 	# The pressed message may still show buttons, for example after a failed edit (E3).
