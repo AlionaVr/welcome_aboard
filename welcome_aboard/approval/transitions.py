@@ -46,6 +46,11 @@ class Outdated(TransitionNotAllowed):
 	"""The call names a round or a state that is over (PLAN 3.4 `outdated`)."""
 
 
+class Unrelated(TransitionNotAllowed):
+	"""A refusal that concerns nobody on the request, such as a forged press naming it: logged by the app,
+	not in the request's history."""
+
+
 def validate_draft_state(doc) -> None:
 	"""From `validate`: a draft only becomes Pending through Submit, never through a saved state value."""
 	if doc.docstatus == 0 and doc.workflow_state not in (None, "", DRAFT):
@@ -211,7 +216,11 @@ def transition(name: str, action: str, user: str, channel: str, check=None) -> d
 		frappe.local.message_log = []
 		message = strip_html(str(e) or shown) or _("Not allowed")
 		# Logged after the rollback, so the refusal stays in the history; a missing request has none.
-		if frappe.db.exists("Access Request", name):
+		if isinstance(e, Unrelated):
+			frappe.logger("welcome_aboard").warning(
+				f"{action} on {name} by {user} via {channel} refused: {message}"
+			)
+		elif frappe.db.exists("Access Request", name):
 			frappe.get_doc(
 				{
 					"doctype": "Comment",

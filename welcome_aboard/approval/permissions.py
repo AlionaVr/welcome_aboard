@@ -1,4 +1,4 @@
-"""Row-level access to Access Request, Telegram Link and the outbox (PLAN 2.4).
+"""Row-level access to Access Request, Telegram Link, the outbox and Energy Point Log (PLAN 2.4).
 
 Roles grant the rights; these hooks only narrow them. Access Admin may use its rights on every request and
 Access Manager may read every request; everyone else reaches only the requests they filed or must decide.
@@ -6,6 +6,7 @@ An approver reads only their own Telegram Link and the outbox rows addressed to 
 """
 
 import frappe
+from frappe import _
 
 ADMIN_ROLE = "Access Admin"
 MANAGER_ROLE = "Access Manager"
@@ -76,7 +77,32 @@ def outbox_has_permission(doc, ptype: str | None = None, user: str | None = None
 	return None if sees_all_links(user) or doc.approver == user else False
 
 
+def energy_log_query_conditions(user: str | None = None) -> str:
+	"""`permission_query_conditions` hook for Energy Point Log: a log names the request someone decided, so
+	besides managers each user reads only their own (P4 review)."""
+	user = user or frappe.session.user
+	if sees_all_links(user):
+		return ""
+	return f"`tabEnergy Point Log`.`user` = {frappe.db.escape(user)}"
+
+
+def energy_log_has_permission(doc, ptype: str | None = None, user: str | None = None) -> bool | None:
+	"""`has_permission` hook for Energy Point Log."""
+	user = user or frappe.session.user
+	return None if sees_all_links(user) or doc.user == user else False
+
+
 def check_amend(doc) -> None:
 	"""From before_insert: Frappe checks only `create` for an amendment, so check `amend` on the original."""
 	if doc.amended_from and not doc.flags.ignore_permissions:
 		frappe.has_permission(doc.doctype, "amend", doc=doc.amended_from, throw=True)
+
+
+def check_amended_from_kept(doc) -> None:
+	"""From validate: `amended_from` is checked only on insert, so a later change could point a draft at someone
+	else's cancelled request, whose message would then say "replaced by …" (P4 review)."""
+	before = doc.get_doc_before_save()
+	if before and (before.amended_from or None) != (doc.amended_from or None):
+		frappe.throw(
+			_("Amended From cannot be changed after the request is created."), frappe.PermissionError
+		)

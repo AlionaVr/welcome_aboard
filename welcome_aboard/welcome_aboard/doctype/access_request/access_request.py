@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 
 from welcome_aboard.approval import transitions
-from welcome_aboard.approval.permissions import check_amend
+from welcome_aboard.approval.permissions import check_amend, check_amended_from_kept
 from welcome_aboard.approval.rounds import sync_todo
 from welcome_aboard.telegram import outbox
 
@@ -57,6 +57,7 @@ class AccessRequest(Document):
 		check_amend(self)
 
 	def validate(self):
+		check_amended_from_kept(self)
 		self.validate_unique_services()
 		transitions.validate_draft_state(self)
 

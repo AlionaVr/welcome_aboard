@@ -5,6 +5,8 @@ delivery worker claims one due row at a time, renders the request's current stat
 are in `welcome_aboard.core.outbox`; this module reads and writes the rows.
 """
 
+import time
+
 import frappe
 from frappe.utils import cint, get_datetime, now_datetime
 
@@ -18,6 +20,9 @@ DOCTYPE = "Access Request Notification"
 ROW_FIELDS = ["name", "round", "approver", "chat_id", "message_id", "status"]
 # Rows per scheduler pass; the next pass takes the rest.
 BATCH = 20
+# No new claim after this: the last WA-1 call (up to wa1.TIMEOUT_SECONDS) still ends well inside the 300 s
+# timeout of the default queue (Frappe v15), so no send is killed after Telegram has sent it (P4 review).
+PASS_SECONDS = 300 - 3 * wa1.TIMEOUT_SECONDS
 
 
 def request_sync(name: str) -> None:
@@ -51,6 +56,8 @@ def sync_messages(name: str) -> None:
 		DOCTYPE, {"access_request": name}, ROW_FIELDS, as_dict=True, order_by="creation", for_update=True
 	)
 	recipients = {row.approver for row in rows} | {doc.approver}
+	# Telegram Link is read without a lock: link_telegram writes the link before it locks requests, so a locking
+	# read here could deadlock with it.
 	plan = rules.plan_sync(
 		_request_of(doc), [_row_of(row) for row in rows], _chats(recipients), now_datetime()
 	)
@@ -79,17 +86,20 @@ def relink(user: str) -> None:
 			pluck="name",
 		)
 	)
-	failed_sends = frappe.get_all(
-		DOCTYPE,
-		filters={"approver": user, "status": rules.FAILED, "message_id": ("is", "not set")},
-		fields=["name", "access_request"],
-	)
+	failed = {"approver": user, "status": rules.FAILED, "message_id": ("is", "not set")}
+	with_failed = set(frappe.get_all(DOCTYPE, filters=failed, pluck="access_request")) & pending
 	now = now_datetime()
-	for row in failed_sends:
-		if row.access_request in pending:
-			_write(row.name, rules.fresh(now))
+	for name in sorted(with_failed):
+		# The request first, as in a transition: locking its rows first could deadlock with one.
+		doc = frappe.db.get_value(
+			"Access Request", name, ["docstatus", "workflow_state"], as_dict=True, for_update=True
+		)
+		if not is_pending(doc):
+			continue
+		for row in frappe.db.get_values(DOCTYPE, {**failed, "access_request": name}, "name", for_update=True):
+			_write(row[0], rules.fresh(now))
 			# The sync below sees no change in this row, so it would wait for the scheduler pass.
-			enqueue_delivery(row.name)
+			enqueue_delivery(row[0])
 	with_rows = frappe.get_all(
 		DOCTYPE, filters={"approver": user, "status": ("!=", rules.DROPPED)}, pluck="access_request"
 	)
@@ -108,13 +118,18 @@ def pressed_row(chat_id: str, message_id: str) -> dict | None:
 
 def record_orphan(name: str, round_no: int, user: str, chat_id: str, message_id: str) -> None:
 	"""Adopt a pressed message that no row knows (E15: a send that timed out after Telegram had sent it), so
-	`sync_messages` keeps it up to date. The caller holds the request's lock and has authorized `user`."""
-	if pressed_row(chat_id, message_id):
+	`sync_messages` keeps it up to date. The caller holds the request's lock and has authorized `user`.
+	Locking reads only: a plain one returns the snapshot taken before the lock (REPEATABLE READ)."""
+	if frappe.db.get_value(DOCTYPE, {"chat_id": chat_id, "message_id": message_id}, "name", for_update=True):
 		return  # a press of the same message got the lock first and recorded it
-	if not 1 <= round_no <= cint(frappe.db.get_value("Access Request", name, "notification_round")):
+	current = frappe.db.get_value("Access Request", name, "notification_round", for_update=True)
+	if not 1 <= round_no <= cint(current):
 		return
 	ended = frappe.db.get_value(
-		DOCTYPE, {"access_request": name, "round": round_no, "round_status": ("is", "set")}, "round_status"
+		DOCTYPE,
+		{"access_request": name, "round": round_no, "round_status": ("is", "set")},
+		"round_status",
+		for_update=True,
 	)
 	frappe.get_doc(
 		{
@@ -168,7 +183,10 @@ def deliver(row: str) -> None:
 def deliver_due() -> None:
 	"""Scheduler pass every minute: due retries and claims that ran out (a worker stopped mid-call)."""
 	frappe.set_user("Administrator")
+	started = time.monotonic()
 	for _ in range(BATCH):
+		if time.monotonic() - started > PASS_SECONDS:
+			return  # the next pass takes the rest
 		claimed = _claim()
 		if not claimed:
 			return
@@ -258,7 +276,9 @@ def _write(name: str, values: dict) -> None:
 		# A note for the worker that holds the row, not a delivery event.
 		frappe.db.set_value(DOCTYPE, name, values, update_modified=False)
 		return
-	row = frappe.get_doc(DOCTYPE, name)
+	# Under lock: a plain read returns this transaction's snapshot, which may predate the request lock
+	# (REPEATABLE READ), and saving that copy fails the timestamp check (P4 review).
+	row = frappe.get_doc(DOCTYPE, name, for_update=True)
 	row.update(values)
 	# A save, so the history keeps every attempt and Notifications see the status change (PLAN 2.8, 2.9).
 	row.save(ignore_permissions=True)  # a system record; nobody has write on the outbox

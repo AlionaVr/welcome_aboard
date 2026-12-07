@@ -40,3 +40,9 @@ def problem(press: Press, row: PressedRow | None, current_approver: str) -> str 
 	if row and row.request != press.named_request:
 		return "The button data names another request than the pressed message."
 	return None
+
+
+def related(press: Press, row: PressedRow | None, current_approver: str) -> bool:
+	"""Whether a refused press concerns the request: it came from one of its messages, or from its approver.
+	Anything else is a forged press naming the request, which should not litter its history."""
+	return row is not None or press.presser == current_approver

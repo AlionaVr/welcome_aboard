@@ -41,12 +41,17 @@ def decide_access_request(
 	press = inbound.Press(presser.user, presser.chat_id, chat_id, str(request))
 	name = inbound.target(press, row)
 
+	outdated = {}
+
 	def check(doc):
 		# Authorization first, so a stranger learns nothing about the request's state (PLAN 3.5).
 		problem = inbound.problem(press, row, doc.approver)
 		if problem:
-			raise transitions.TransitionNotAllowed(problem)
+			related = inbound.related(press, row, doc.approver)
+			raise (transitions.TransitionNotAllowed if related else transitions.Unrelated)(problem)
 		if not is_pending(doc) or doc.notification_round != int(round):
+			# From the locked document: a later plain read may return the snapshot taken before the lock.
+			outdated.update(toast=render.status_line(doc, presser.user), own=doc.decided_by == presser.user)
 			raise transitions.Outdated(_("The request no longer waits for this decision."))
 
 	result = transitions.transition(name, workflow_action, presser.user, "Telegram", check)
@@ -57,12 +62,11 @@ def decide_access_request(
 		outbox.record_orphan(name, int(round), presser.user, chat_id, message_id)
 	if result["status"] == "ok":
 		return _answer("done", DONE_TOASTS[workflow_action])
-	doc = frappe.get_doc("Access Request", name)
 	# The pressed message may still show buttons, for example after a failed edit (E3).
-	outbox.request_sync(doc.name)
+	outbox.request_sync(name)
 	# The presser's own decision needs no alert (PLAN 3.4).
-	toast = render.status_line(doc, presser.user) or _("This message is out of date.")
-	return _answer("outdated", toast, alert=doc.decided_by != presser.user)
+	toast = outdated["toast"] or _("This message is out of date.")
+	return _answer("outdated", toast, alert=not outdated["own"])
 
 
 @frappe.whitelist(methods=["POST"])

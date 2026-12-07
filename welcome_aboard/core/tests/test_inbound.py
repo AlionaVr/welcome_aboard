@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from welcome_aboard.core.inbound import Press, PressedRow, problem, target
+from welcome_aboard.core.inbound import Press, PressedRow, problem, related, target
 
 APPROVER, OLD_APPROVER, STRANGER = "manager-a", "manager-b", "employee-a"
 CHATS = {APPROVER: "100", OLD_APPROVER: "200", STRANGER: "300"}
@@ -52,3 +52,15 @@ class TestProblem(TestCase):
 		self.assertIsNotNone(problem(press(OLD_APPROVER), None, APPROVER))
 		self.assertIsNotNone(problem(press(STRANGER), None, APPROVER))
 		self.assertIsNotNone(problem(press(APPROVER, chat=CHATS[STRANGER]), None, APPROVER))
+
+
+class TestRelated(TestCase):
+	def test_a_press_on_one_of_its_messages_is_related(self):
+		self.assertTrue(related(press(STRANGER), PressedRow("ACR-1", APPROVER), APPROVER))
+
+	def test_the_current_approver_is_related_even_without_a_message(self):
+		self.assertTrue(related(press(APPROVER), None, APPROVER))
+
+	def test_a_stranger_naming_the_request_without_a_message_is_not(self):
+		self.assertFalse(related(press(STRANGER), None, APPROVER))
+		self.assertFalse(related(press(OLD_APPROVER), None, APPROVER))
