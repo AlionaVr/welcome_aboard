@@ -128,7 +128,7 @@ def apply_state_change(doc, action: str | None, user: str) -> None:
 		guard_decision_comment(doc, user)
 	if action:
 		# The Telegram messages follow the new state; an amendment replaces its original (E17).
-		request_sync(doc.name)
+		request_sync(doc.name, submitted=action == "Submit")
 		if action == "Submit" and doc.amended_from:
 			request_sync(doc.amended_from)
 

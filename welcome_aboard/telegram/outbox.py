@@ -25,41 +25,48 @@ BATCH = 20
 PASS_SECONDS = 300 - 3 * wa1.TIMEOUT_SECONDS
 
 
-def request_sync(name: str) -> None:
+def request_sync(name: str, submitted: bool = False) -> None:
 	"""Run `sync_messages(name)` once, just before this transaction commits; a rollback forgets it.
+	`submitted`: the request is submitted in this transaction, so it has no rows yet.
 
 	A rollback to a savepoint keeps the callback (v15 source), which is harmless: the sync reads the state
 	that is actually committed."""
 	names = frappe.flags.wa_sync_requests
 	if names is None:
-		names = frappe.flags.wa_sync_requests = set()
+		names = frappe.flags.wa_sync_requests = {}
 		frappe.db.before_commit.add(_run_requested_syncs)
 		frappe.db.after_rollback.add(_forget_requested_syncs)
-	names.add(name)
+	names[name] = names.get(name, True) and submitted
 
 
 def _run_requested_syncs() -> None:
-	for name in sorted(frappe.flags.pop("wa_sync_requests", None) or ()):
-		sync_messages(name)
+	requested = frappe.flags.pop("wa_sync_requests", None) or {}
+	for name in sorted(requested):
+		sync_messages(name, submitted=requested[name])
 
 
 def _forget_requested_syncs() -> None:
 	frappe.flags.pop("wa_sync_requests", None)
 
 
-def sync_messages(name: str) -> None:
+def sync_messages(name: str, submitted: bool = False) -> None:
 	"""Make the rows of request `name` match its state (PLAN 2.10); queued rows are delivered after commit."""
 	# The request lock serializes syncs of one request; the row locks keep a worker from claiming a row
 	# while it is being changed here.
 	doc = frappe.get_doc("Access Request", name, for_update=True)
-	rows = frappe.db.get_values(
-		DOCTYPE, {"access_request": name}, ROW_FIELDS, as_dict=True, order_by="creation", for_update=True
+	# A request submitted in this transaction has no rows, and only holders of its lock add any. The locking
+	# read would also lock the index gap a new row goes into, and two submits at once deadlock on it (T22).
+	rows = (
+		[]
+		if submitted
+		else frappe.db.get_values(
+			DOCTYPE, {"access_request": name}, ROW_FIELDS, as_dict=True, order_by="creation", for_update=True
+		)
 	)
 	recipients = {row.approver for row in rows} | {doc.approver}
-	# Telegram Link is read without a lock: link_telegram writes the link before it locks requests, so a locking
-	# read here could deadlock with it.
+	# Under lock: a plain read returns this transaction's snapshot, which may predate a re-link (T22).
 	plan = rules.plan_sync(
-		_request_of(doc), [_row_of(row) for row in rows], _chats(recipients), now_datetime()
+		_request_of(doc), [_row_of(row) for row in rows], _chats(recipients, lock=True), now_datetime()
 	)
 	due = []
 	for row_name, values in plan.changes.items():
@@ -75,35 +82,43 @@ def sync_messages(name: str) -> None:
 		enqueue_delivery(row_name)
 
 
-def relink(user: str) -> None:
-	"""`user` connected Telegram again (PLAN 3.5, E12, E13): their failed sends get another try, and every
-	request with messages for them is synced, which moves undelivered rows to the new chat, drops messages
-	of any other chat and adds the missing ones."""
-	pending = set(
-		frappe.get_all(
-			"Access Request",
-			filters={"approver": user, "docstatus": 1, "workflow_state": PENDING},
-			pluck="name",
-		)
+def lock_requests_of(user: str) -> list[str]:
+	"""Lock, in name order, the requests `relink(user)` syncs: those waiting for `user` and those with
+	messages to them. Call before changing the user's Telegram Link: a sync holds its request while it reads
+	the link, so changing the link first could deadlock with it (T22)."""
+	pending = frappe.get_all(
+		"Access Request",
+		filters={"approver": user, "docstatus": 1, "workflow_state": PENDING},
+		pluck="name",
 	)
-	failed = {"approver": user, "status": rules.FAILED, "message_id": ("is", "not set")}
-	with_failed = set(frappe.get_all(DOCTYPE, filters=failed, pluck="access_request")) & pending
-	now = now_datetime()
-	for name in sorted(with_failed):
-		# The request first, as in a transition: locking its rows first could deadlock with one.
-		doc = frappe.db.get_value(
-			"Access Request", name, ["docstatus", "workflow_state"], as_dict=True, for_update=True
-		)
-		if not is_pending(doc):
-			continue
-		for row in frappe.db.get_values(DOCTYPE, {**failed, "access_request": name}, "name", for_update=True):
-			_write(row[0], rules.fresh(now))
-			# The sync below sees no change in this row, so it would wait for the scheduler pass.
-			enqueue_delivery(row[0])
 	with_rows = frappe.get_all(
 		DOCTYPE, filters={"approver": user, "status": ("!=", rules.DROPPED)}, pluck="access_request"
 	)
-	for name in pending | set(with_rows):
+	names = sorted(set(pending) | set(with_rows))
+	for name in names:
+		frappe.db.get_value("Access Request", name, "name", for_update=True)
+	return names
+
+
+def relink(user: str, names: list[str]) -> None:
+	"""`user` connected Telegram again (PLAN 3.5, E12, E13), and `names` came from `lock_requests_of(user)`:
+	failed sends get another try, and each request is synced, which moves undelivered rows to the new chat,
+	drops messages of any other chat and adds the missing ones. A request submitted after the link is written
+	reads it in its own sync; one submitted just before is re-synced by the delivery worker."""
+	failed = {"approver": user, "status": rules.FAILED, "message_id": ("is", "not set")}
+	now = now_datetime()
+	for name in names:
+		# Locked, so this read is current.
+		doc = frappe.db.get_value(
+			"Access Request", name, ["docstatus", "workflow_state", "approver"], as_dict=True, for_update=True
+		)
+		if is_pending(doc) and doc.approver == user:
+			for row in frappe.db.get_values(
+				DOCTYPE, {**failed, "access_request": name}, "name", for_update=True
+			):
+				_write(row[0], rules.fresh(now))
+				# The sync below sees no change in this row, so it would wait for the scheduler pass.
+				enqueue_delivery(row[0])
 		request_sync(name)
 
 
@@ -229,6 +244,11 @@ def _deliver_claimed(name: str, attempts: int) -> None:
 	chat = _chats({row.approver}).get(row.approver, "")
 	problem = rules.delivery_problem(_request_of(doc), _row_of(row), chat)
 	if problem:
+		if chat != row.chat_id:
+			# The link changed after the sync that planned this row, so a sync plans the current chat (T22).
+			# The request is locked before `_finish` locks the row: the order every sync uses.
+			frappe.db.get_value("Access Request", row.access_request, "name", for_update=True)
+			request_sync(row.access_request)
 		_finish(
 			name,
 			attempts,
@@ -294,12 +314,17 @@ def _row_of(row) -> rules.Row:
 	)
 
 
-def _chats(users: set) -> dict:
-	"""Linked chat of each user who has one (Telegram Link is named by its user)."""
-	users = [user for user in users if user]
+def _chats(users: set, lock: bool = False) -> dict:
+	"""Linked chat of each user who has one (Telegram Link is named by its user). `lock`: a current read that
+	waits for a link being changed; shared, so syncs do not wait for each other."""
+	users = sorted(user for user in users if user)
 	if not users:
 		return {}
-	links = frappe.get_all("Telegram Link", filters={"name": ("in", users)}, fields=["name", "chat_id"])
+	links = frappe.db.sql(
+		f"select name, chat_id from `tabTelegram Link` where name in %(users)s{' lock in share mode' if lock else ''}",
+		{"users": users},
+		as_dict=True,
+	)
 	return {link.name: link.chat_id for link in links}
 
 

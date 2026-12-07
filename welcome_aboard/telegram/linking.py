@@ -58,6 +58,8 @@ def link(
 
 	exists = frappe.db.exists("Telegram Link", user)
 	old_chat = exists and frappe.db.get_value("Telegram Link", user, "chat_id")
+	# Before the link is written, in the order a sync takes its locks (T22).
+	requests = outbox.lock_requests_of(user)
 	session_user = frappe.session.user
 	try:
 		# Written as the linked user, so the history shows who connected; they may only read the row.
@@ -69,7 +71,7 @@ def link(
 		frappe.set_user(session_user)
 
 	# Also for the same chat: connecting again after unblocking the bot retries the failed sends (E12).
-	outbox.relink(user)
+	outbox.relink(user, requests)
 	# The full name only: whoever redeems a forwarded link must not learn the login.
 	reply = _("Connected to Welcome Aboard as {0}. Approval requests will arrive in this chat.").format(
 		render.plain_text(get_fullname(user))
