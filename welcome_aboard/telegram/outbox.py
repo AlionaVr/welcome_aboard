@@ -44,6 +44,12 @@ def request_sync(name: str, submitted: bool = False, round_ended: tuple[int, str
 	entry["round_ended"] = round_ended or entry["round_ended"]
 
 
+def skip_sync(name: str) -> None:
+	"""Forget the sync `request_sync` registered for `name` in this transaction: a past request of the demo
+	history (`welcome_aboard.demo`) is made up, so it must never get a Telegram message."""
+	(frappe.flags.wa_sync_requests or {}).pop(name, None)
+
+
 def _run_requested_syncs() -> None:
 	requested = frappe.flags.pop("wa_sync_requests", None) or {}
 	for name in sorted(requested):
