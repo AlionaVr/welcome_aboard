@@ -214,3 +214,21 @@ class TestToast(TestCase):
 		clipped = message.toast("😀" * 150)  # 300 UTF-16 units
 		self.assertLessEqual(message._units(clipped), message.TOAST_LIMIT)
 		self.assertEqual(set(clipped[:-1]), {"😀"})  # whole emoji only, then the ellipsis
+
+
+class TestReason(TestCase):
+	def test_a_reply_is_stored_trimmed(self):
+		self.assertEqual(message.reason("  No budget for Q1 \n"), ("No budget for Q1", False))
+
+	def test_a_reason_at_the_limit_is_kept_whole(self):
+		text = "x" * message.REASON_LIMIT
+		self.assertEqual(message.reason(text), (text, False))
+
+	def test_a_longer_reason_is_cut_to_the_limit(self):
+		kept, shortened = message.reason("x" * 4096)
+		self.assertTrue(shortened)
+		self.assertEqual(units(kept), message.REASON_LIMIT)
+		self.assertTrue(kept.endswith("x…"))
+
+	def test_a_blank_reply_is_empty(self):
+		self.assertEqual(message.reason(" \n "), ("", False))

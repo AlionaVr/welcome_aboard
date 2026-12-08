@@ -217,12 +217,13 @@ def warn_duplicates(doc) -> None:
 		)
 
 
-def transition(name: str, action: str, user: str, channel: str, check=None) -> dict:
+def transition(name: str, action: str, user: str, channel: str, check=None, change=None) -> dict:
 	"""Apply `action` to request `name` as `user` under a row lock; a refusal changes nothing.
 
-	For the decide API and the expiry job. `check(doc)` may raise TransitionNotAllowed or Outdated after the
-	fresh read. Returns {"status": "ok", "state": ...} or {"status": "not_allowed" or "outdated", "message": ...},
-	never an HTTP 500.
+	For the decide API, the reject reason and the expiry job. `check(doc)` may raise TransitionNotAllowed or
+	Outdated after the fresh read. `change(doc)` replaces the workflow transition for a save that changes no
+	state (the reject reason, PLAN 2.10) and returns the saved document. Returns {"status": "ok", "state": ...}
+	or {"status": "not_allowed" or "outdated", "message": ...}, never an HTTP 500.
 	"""
 	session_user = frappe.session.user
 	frappe.db.savepoint(SAVEPOINT)
@@ -232,7 +233,7 @@ def transition(name: str, action: str, user: str, channel: str, check=None) -> d
 		doc = frappe.get_doc("Access Request", name, for_update=True)
 		if check:
 			check(doc)
-		doc = run_workflow_transition(doc, action)
+		doc = change(doc) if change else run_workflow_transition(doc, action)
 	except (frappe.ValidationError, frappe.PermissionError) as e:
 		frappe.db.rollback(save_point=SAVEPOINT)
 		# A PermissionError carries its text only in the message log.

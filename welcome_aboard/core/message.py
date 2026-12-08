@@ -20,6 +20,8 @@ ELLIPSIS = "…"
 SEPARATOR = " · "
 # Fixed English names: strftime("%b") depends on the server locale.
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# A longer reject reason is cut (E32): the field could hold a whole Telegram message, but a reason is read at a glance.
+REASON_LIMIT = 1000
 BUTTON_LABELS = {"A": "✅ Approve", "R": "❌ Reject"}
 OPEN_LABEL = "Open in ERPNext ↗"
 
@@ -112,6 +114,14 @@ def waiting(expires_at: datetime) -> str:
 def toast(text: str) -> str:
 	"""The answer to a button press, clipped to Telegram's limit."""
 	return _clip(text, TOAST_LIMIT)
+
+
+def reason(text: str) -> tuple[str, bool]:
+	"""A reject reason from a Telegram reply as it is stored (E32): trimmed and cut to REASON_LIMIT, and whether
+	it was cut. Plain text: the reply's formatting entities are not passed on."""
+	text = text.strip()
+	kept = _clip(text, REASON_LIMIT)
+	return kept, kept != text
 
 
 def format_date(value: date) -> str:

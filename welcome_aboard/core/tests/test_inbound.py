@@ -1,6 +1,14 @@
 from unittest import TestCase
 
-from welcome_aboard.core.inbound import Press, PressedRow, pressed_round, problem, related, target
+from welcome_aboard.core.inbound import (
+	Press,
+	PressedRow,
+	pressed_round,
+	problem,
+	reason_problem,
+	related,
+	target,
+)
 
 APPROVER, OLD_APPROVER, STRANGER = "manager-a", "manager-b", "employee-a"
 CHATS = {APPROVER: "100", OLD_APPROVER: "200", STRANGER: "300"}
@@ -75,3 +83,36 @@ class TestRelated(TestCase):
 	def test_a_stranger_naming_the_request_without_a_message_is_not(self):
 		self.assertFalse(related(press(STRANGER), None, APPROVER))
 		self.assertFalse(related(press(OLD_APPROVER), None, APPROVER))
+
+
+class TestReasonProblem(TestCase):
+	def test_the_person_who_rejected_in_their_chat(self):
+		self.assertIsNone(reason_problem(APPROVER, CHATS[APPROVER], CHATS[APPROVER], True, True, APPROVER))
+
+	def test_every_other_case_gets_the_same_refusal(self):
+		refusal = reason_problem(STRANGER, CHATS[STRANGER], CHATS[STRANGER], True, True, APPROVER)
+		self.assertIsNotNone(refusal)
+		cases = {
+			"not the person who rejected": (
+				OLD_APPROVER,
+				CHATS[OLD_APPROVER],
+				CHATS[OLD_APPROVER],
+				True,
+				True,
+				APPROVER,
+			),
+			"outside their linked chat": (APPROVER, CHATS[APPROVER], CHATS[STRANGER], True, True, APPROVER),
+			"disabled since the rejection": (
+				APPROVER,
+				CHATS[APPROVER],
+				CHATS[APPROVER],
+				False,
+				True,
+				APPROVER,
+			),
+			"approved, not rejected": (APPROVER, CHATS[APPROVER], CHATS[APPROVER], True, False, APPROVER),
+			"still pending, nobody decided": (APPROVER, CHATS[APPROVER], CHATS[APPROVER], True, False, None),
+		}
+		for label, args in cases.items():
+			with self.subTest(label):
+				self.assertEqual(reason_problem(*args), refusal)

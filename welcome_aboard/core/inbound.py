@@ -49,6 +49,20 @@ def problem(press: Press, row: PressedRow | None, current_approver: str) -> str 
 	return None
 
 
+def reason_problem(
+	replier: str, replier_chat: str, chat: str, enabled: bool, rejected: bool, decided_by: str | None
+) -> str | None:
+	"""Why a reply may not set the reject reason; None if allowed (PLAN 2.10, E31).
+
+	Allowed: the person who rejected the request, still an enabled user, replying in their linked chat. Every
+	refusal reads the same, so it reveals nothing about the request's state.
+	"""
+	# Enabled: Frappe's set_user and permission checks never read User.enabled (v15).
+	if enabled and rejected and replier == decided_by and chat == replier_chat:
+		return None
+	return "Only the person who rejected the request can add a reason, from their linked chat."
+
+
 def related(press: Press, row: PressedRow | None, current_approver: str) -> bool:
 	"""Whether a refused press concerns the request: it came from one of its messages, or from its approver.
 	Anything else is a forged press naming the request, which should not litter its history."""
