@@ -351,7 +351,8 @@ fixtures = [
 		],
 	},
 	{"dt": "Report", "filters": [["name", "in", ["Pending Requests (Oldest First)"]]]},
-	# Last, because it links the cards, charts and report. Its module stays empty, or a desk save in
-	# developer mode would also write it under welcome_aboard/workspace/.
-	{"dt": "Workspace", "filters": [["name", "in", ["Welcome Aboard"]]]},
+	# Last, because the managers' one links the cards, charts and report; the requesters' one is their landing
+	# page (demo.py). Modules stay empty, or a desk save in developer mode would also write them under
+	# welcome_aboard/workspace/.
+	{"dt": "Workspace", "filters": [["name", "in", ["Welcome Aboard", "My Access Requests"]]]},
 ]

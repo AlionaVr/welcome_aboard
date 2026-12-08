@@ -33,8 +33,10 @@ MANAGER_ROLES = ("Access Manager", "Access Approver")
 EMPLOYEE_ROLES = ("Access Requester",)
 # The tracker's read-only role (project repository, tracker/load_tracker.py); added when the tracker is loaded.
 TRACKER_READER = "Tracker Reader"
-# The managers' dashboard (T29); login opens a user's default workspace (v15 auth.py).
+# Login opens a user's default workspace (v15 auth.py): the dashboard for managers (T29), and for requesters a page
+# with New Access Request and their list, instead of ERPNext's Home.
 WORKSPACE = "Welcome Aboard"
+REQUESTER_WORKSPACE = "My Access Requests"
 
 AR = "Access Request"
 HISTORY_MANAGER = "history-manager"
@@ -203,11 +205,17 @@ def ensure_services(changes):
 def ensure_set(demo_set, changes):
 	suffix = demo_set.upper()
 	manager_roles = MANAGER_ROLES + ((TRACKER_READER,) if frappe.db.exists("Role", TRACKER_READER) else ())
-	workspace = WORKSPACE if frappe.db.exists("Workspace", WORKSPACE) else None
-	manager = ensure_user(f"manager-{demo_set}", "Manager", suffix, manager_roles, changes, workspace)
-	employee = ensure_user(f"employee-{demo_set}", "Employee", suffix, EMPLOYEE_ROLES, changes)
+	manager = ensure_user(f"manager-{demo_set}", "Manager", suffix, manager_roles, changes, loaded(WORKSPACE))
+	employee = ensure_user(
+		f"employee-{demo_set}", "Employee", suffix, EMPLOYEE_ROLES, changes, loaded(REQUESTER_WORKSPACE)
+	)
 	manager_employee = ensure_employee(manager, "Manager", suffix, None, changes)
 	ensure_employee(employee, "Employee", suffix, manager_employee, changes)
+
+
+def loaded(workspace) -> str | None:
+	"""The workspace if its fixture is loaded, so the seed also runs on a site migrated before it existed."""
+	return workspace if frappe.db.exists("Workspace", workspace) else None
 
 
 def ensure_user(login, first_name, last_name, roles, changes, workspace=None) -> str:
@@ -300,7 +308,14 @@ def ensure_history(changes):
 	requesters = []
 	for number in range(1, HISTORY_EMPLOYEES + 1):
 		last_name = f"Employee {number}"
-		requester = ensure_user(f"history-employee-{number}", "History", last_name, EMPLOYEE_ROLES, changes)
+		requester = ensure_user(
+			f"history-employee-{number}",
+			"History",
+			last_name,
+			EMPLOYEE_ROLES,
+			changes,
+			loaded(REQUESTER_WORKSPACE),
+		)
 		employee = ensure_employee(requester, "History", last_name, manager_employee, changes, HISTORY_JOINED)
 		requesters.append((requester, employee))
 

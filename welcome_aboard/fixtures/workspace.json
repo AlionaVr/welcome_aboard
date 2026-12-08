@@ -192,5 +192,73 @@
    }
   ],
   "title": "Welcome Aboard"
+ },
+ {
+  "charts": [],
+  "content": "[{\"id\": \"marpara001\", \"type\": \"paragraph\", \"data\": {\"text\": \"Ask for access to a service, then follow its approval here.\", \"col\": 12}}, {\"id\": \"marshor002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"New Access Request\", \"col\": 6}}, {\"id\": \"marshor003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"My Access Requests\", \"col\": 6}}]",
+  "custom_blocks": [],
+  "docstatus": 0,
+  "doctype": "Workspace",
+  "for_user": null,
+  "hide_custom": 0,
+  "icon": "file",
+  "indicator_color": "green",
+  "is_hidden": 0,
+  "label": "My Access Requests",
+  "links": [],
+  "modified": "2026-12-08 15:44:13.516366",
+  "module": null,
+  "name": "My Access Requests",
+  "number_cards": [],
+  "parent_page": null,
+  "public": 1,
+  "quick_lists": [],
+  "restrict_to_domain": null,
+  "roles": [
+   {
+    "parent": "My Access Requests",
+    "parentfield": "roles",
+    "parenttype": "Workspace",
+    "role": "Access Requester"
+   }
+  ],
+  "sequence_id": 0.5,
+  "shortcuts": [
+   {
+    "color": null,
+    "doc_view": "New",
+    "format": null,
+    "icon": null,
+    "kanban_board": null,
+    "label": "New Access Request",
+    "link_to": "Access Request",
+    "parent": "My Access Requests",
+    "parentfield": "shortcuts",
+    "parenttype": "Workspace",
+    "report_ref_doctype": null,
+    "restrict_to_domain": null,
+    "stats_filter": null,
+    "type": "DocType",
+    "url": null
+   },
+   {
+    "color": null,
+    "doc_view": "List",
+    "format": null,
+    "icon": null,
+    "kanban_board": null,
+    "label": "My Access Requests",
+    "link_to": "Access Request",
+    "parent": "My Access Requests",
+    "parentfield": "shortcuts",
+    "parenttype": "Workspace",
+    "report_ref_doctype": null,
+    "restrict_to_domain": null,
+    "stats_filter": null,
+    "type": "DocType",
+    "url": null
+   }
+  ],
+  "title": "My Access Requests"
  }
 ]
